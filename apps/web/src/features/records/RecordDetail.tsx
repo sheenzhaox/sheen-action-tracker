@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import type { PtrkTrack } from "@action-tracker/pose-core/io";
+import type { OtrkTrack, PtrkTrack } from "@action-tracker/pose-core/io";
 import { ArrowLeft, CheckCircle, FilmStrip, Trash, Warning } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { t } from "@/messages";
 import { hashFile } from "@/pipeline/hash";
-import { deleteAnalysis, loadTrack, videoKey, type AnalysisRecord } from "@/storage/analyses";
+import { deleteAnalysis, loadRacquetTrack, loadTrack, videoKey, type AnalysisRecord } from "@/storage/analyses";
 import { RunReport } from "@/features/analyze/RunReport";
 import { SkeletonPlayer } from "@/features/analyze/SkeletonPlayer";
 import { compareWithReference, type Comparison } from "@/features/analyze/usePipeline";
-import { formatDate, settingLabel } from "./format";
+import { formatDate, kindLabel, settingLabel } from "./format";
 
 type VideoState =
   | { status: "none" }
@@ -26,6 +26,7 @@ export function RecordDetail({
   onClose: (deleted: boolean) => void;
 }) {
   const [track, setTrack] = useState<PtrkTrack | null | "error">(null);
+  const [racquet, setRacquet] = useState<OtrkTrack | null>(null);
   const [comparison, setComparison] = useState<Comparison>({ status: "pending" });
   const [video, setVideo] = useState<VideoState>({ status: "none" });
   const [confirming, setConfirming] = useState(false);
@@ -47,6 +48,7 @@ export function RecordDetail({
         if (!live) return;
         setTrack(tr ?? "error");
         if (tr && record.summary) void compareWithReference(record.summary, tr).then((c) => live && setComparison(c));
+        if (tr && record.kind === "tennis") void loadRacquetTrack(record.id, tr).then((r) => live && setRacquet(r));
       })
       .catch(() => live && setTrack("error"));
     return () => {
@@ -120,7 +122,7 @@ export function RecordDetail({
           {record.fileName}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {t("records.kind.skeleton")} · {formatDate(record.createdAt)}
+          {kindLabel(record)} · {formatDate(record.createdAt)}
         </p>
         <p className="text-sm tabular-nums text-muted-foreground">
           {(record.video.durationMs / 1000).toFixed(1)} s · {record.video.width}×{record.video.height} ·{" "}
@@ -150,7 +152,7 @@ export function RecordDetail({
         </p>
       )}
       {track && track !== "error" && (
-        <SkeletonPlayer key={file ? "video" : "skeleton"} file={file} track={track} notice={notice} />
+        <SkeletonPlayer key={file ? "video" : "skeleton"} file={file} track={track} racquet={racquet} notice={notice} />
       )}
       {!missing &&
         (record.summary ? (

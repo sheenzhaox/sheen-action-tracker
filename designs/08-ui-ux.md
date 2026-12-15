@@ -1,6 +1,6 @@
 # 08 · UI / UX 设计
 
-> 状态：v0.2 草案（P1 部分实现）· 更新：2026-10-30（记录 / 导入页面采用 SpaceX-inspired 黑白排版方向；见 ADR-016）
+> 状态：v0.2 草案（P1 部分实现）· 更新：2026-10-30（记录 / 导入页面采用 SpaceX-inspired 黑白排版方向，见 ADR-016；第 6.5 节球拍叠加提议，见 ADR-017）
 > 依据：[ui-ux-pro-max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) 技能生成并核对的设计系统 [design-system/action-tracker/MASTER.md](./design-system/action-tracker/MASTER.md)；产品约束来自 [01](./01-architecture.md)、[02](./02-pose-pipeline.md)、[03](./03-analysis-packs.md)、[07](./07-mobile-web.md)。
 > 静态原型：[mockups/ui-mockup.html](./mockups/ui-mockup.html)；shadcn 风格备选 A / B / C：[A](./mockups/mock-ui-shadcn.html)、[B](./mockups/mock-ui-shadcn-b.html)、[C](./mockups/mock-ui-shadcn-c.html)（见第 11.2 节；均可本地直接打开，不需要服务器，未部署）。
 
@@ -88,6 +88,7 @@ flowchart TD
 | 视频信息 | 分辨率、帧率、时长、编码、HDR；**时间可信**状态（慢动作时显示警告："速度和节奏将不可用"）；从相册选择后被转码时提示改用"文件"App |
 | 分析类型 | 分段控件：**仅骨架**（P1 默认，sample1 用）/ **网球 · 正反手**（`tennis.groundstroke`）；Gym 类型 P2 起出现 |
 | 持拍手 | 右 / 左（来自运动员档案，可临时修改；只影响本次快照） |
+| 球拍轨迹（ADR-017，已实现） | 仅分析类型为 Tennis 时出现：分段控件"Racquet detection (experimental)"：Off / Lite0 · 7 MB（默认）/ Lite2 · 12 MB；说明"Analysis takes longer"。当前实现中分析类型为 Skeleton only / Tennis 两项，持拍手为 Right / Left / Unknown（运动员档案实现前的临时设置） |
 | 竖直参考 | 开关"三脚架已放水平"；关闭时说明"躯干前倾等角度将不可用"；P2 可选"在画面上画竖直线" |
 | 拍摄检查（软提示） | 人物过小、视角不符、HDR → 黄色警告卡片（图标 + 文字），不阻止继续 |
 
@@ -121,7 +122,7 @@ flowchart TD
 
 **横屏布局**：视频居左约 60%，右侧为控制条、曲线和数值面板；控制条固定在视频下方。
 
-**图层开关**（更多菜单，或视频右上角的图层按钮）：骨架、关键关节与角度、插补点（默认显示为虚线/空心）、人物框、中线（竖直参考）。
+**图层开关**（更多菜单，或视频右上角的图层按钮）：骨架、关键关节与角度、插补点（默认显示为虚线/空心）、人物框、中线（竖直参考）、球拍（Tennis 且有球拍轨迹时，见第 6.5 节）。
 
 ### 5.6 报告
 
@@ -177,6 +178,16 @@ flowchart TD
 - 角度弧线画在选中关节上，数值标签放在肢体外侧，不压住骨线。
 - 实现：`<video playsinline muted>` 只负责解码（不直接显示），每帧用 `drawImage` 把视频画进 canvas，再用同一坐标变换画骨架；播放时以 `requestVideoFrameCallback` 同步，`timeupdate` 兜底。
 - 实测（sample1，Pose Landmarker heavy，离线）：232 帧（30 fps 抽样）全部检出；抬起腿的脚踝、足跟常被支撑腿遮挡（visibility 低），正好用来演示空心／虚线。
+
+### 6.5 球拍叠加（ADR-017，2026-10-30 已实现：`racquet-draw.ts`；路径切换为回放区的分段控件 Off / Centre / Est. head）
+
+颜色与线宽见 [MASTER 第 3.3 节](./design-system/action-tracker/MASTER.md)（`--racquet`）。
+
+- **当前帧**：球拍框（细线）+ 估计拍头点（空心菱形）。本帧没有检测到时不画，舞台角标显示"Racquet not detected"。
+- **轨迹**：最近 600 ms 的 `racquet.center` 路径，越早的点越淡（不透明度从 100% 降到 30%）；只连接相邻的检出帧，缺失处断开。可切换为"Est. head"路径。
+- 图例中写"Racquet (experimental)"和"Est. head = box corner, not tracked"，不让用户误以为是拍头真实位置。
+- 报告：每次挥拍显示球拍检出比例；路径 `unavailable` 时显示"—"和原因。不显示球拍速度。
+- 不称"击球点"；挥拍关键时刻仍叫"Swing speed peak"。
 
 ## 7. 状态与文案
 

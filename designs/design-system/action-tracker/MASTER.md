@@ -1,6 +1,6 @@
 # Action Tracker 设计系统 · MASTER
 
-> 状态：v0.3 草案 · 更新：2026-10-30（采用 SpaceX-inspired 黑白排版方向；橙色主操作、测量状态色及移动端规则保持不变）
+> 状态：v0.3 草案 · 更新：2026-10-30（采用 SpaceX-inspired 黑白排版方向；橙色主操作、测量状态色及移动端规则保持不变；3.3 新增 `--racquet` 提议，ADR-017）
 > 来源：[ui-ux-pro-max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) v2.15.0 生成后，按本项目约束**核对并修订**（对比度均已计算）。
 > 生成命令：`search.py "fitness gym app dark mode" --design-system -p "Action Tracker" --variance 3 --motion 2 --density 6`（产品类型匹配为 Fitness/Gym App）。
 
@@ -71,6 +71,7 @@
 | `--skel-center` | `#F8FAFC` | 头部、躯干中线 |
 | `--skel-key` | `#FDE047`（黄） | 当前选中的关键关节与角度弧线 |
 | `--skel-halo` | `rgba(0,0,0,0.75)` | 所有线条和点下方的描边（线宽 +2 px） |
+| `--racquet`（ADR-017） | `#E879F9`（品红） | 球拍框、球拍路径、估计拍头点。对黑 8.5:1、对白 2.5:1，因此同样必须加 `--skel-halo` 描边；与左青、右橙、选中黄区分，并在图例中写"Racquet"文字，不只靠颜色 |
 
 球场背景（绿、蓝、红土）上，青/橙裸色对比度只有 1.7–3.8，**必须加深色描边**（描边后与黑边对比 7.5–11.6）。左右侧除颜色外还用**位置与标签**区分（选中关节标注"右膝"等），不只靠色相。
 
@@ -88,6 +89,8 @@
 - 深色描边不随人物一起缩小：骨线描边比骨线宽 `2·max(0.5, s)` px，圆点描边 `max(1, 1.5s)` px，保证在任何背景上都可辨。
 - 关键关节同样乘 `s`（r = `7s`）；角度弧线和数值标签不缩放，保证可读。
 - 实现：`apps/web/src/features/analyze/skeleton-draw.ts`（`skeletonScale`、`overlaySizes`）。
+
+**球拍叠加**（ADR-017，08 第 6.5 节）：缩放系数 `s = clamp(框对角线 CSS px ÷ 120, 0.5, 1)`。框线宽 `1.5s` px；路径线宽 `2.5s` px，最近 600 ms，透明度 100% → 30%；估计拍头点为空心菱形（边长 `8s`），表示这是推算点而非观测点。描边规则与骨架相同。
 
 关键关节：r = 7 实心 `--skel-key` + 2 px 白环 + 深色描边；角度弧线半径 22 px，数值标签在关节外侧，带半透明黑底（`rgba(0,0,0,0.6)`，白字 ≥ 4.5:1）。
 

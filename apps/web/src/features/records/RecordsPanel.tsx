@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { t } from "@/messages";
 import { listAnalyses, reconcileStorage, type AnalysisRecord } from "@/storage/analyses";
 import { RecordDetail } from "./RecordDetail";
-import { formatDate, settingLabel } from "./format";
+import { formatDate, kindLabel, settingLabel } from "./format";
 
 // Reconcile OPFS with IndexedDB once per page load (02 §12), before the first listing.
 let reconcileOnce: ReturnType<typeof reconcileStorage> | undefined;
@@ -105,7 +105,7 @@ export function RecordsPanel({ active, onImport }: { active: boolean; onImport: 
                 <span className="feature-unit">{t("records.framesWithPose")}</span>
               </span>
               <span className="record-feature-info">
-                <span className="feature-eyebrow">{t("records.kind.skeleton")} / {formatDate(featured.createdAt)}</span>
+                <span className="feature-eyebrow">{kindLabel(featured)} / {formatDate(featured.createdAt)}</span>
                 <span id="featured-record-title" className="feature-title">{featured.fileName}</span>
                 <span className="feature-meta tabular-nums">
                   {(featured.video.durationMs / 1000).toFixed(1)} s · {featured.video.width}×{featured.video.height} ·{" "}
@@ -139,7 +139,7 @@ export function RecordsPanel({ active, onImport }: { active: boolean; onImport: 
                       <span className="record-index">{String(index + 2).padStart(2, "0")}</span>
                       <span className="record-row-main">
                         <span className="record-row-title">{r.fileName}</span>
-                        <span className="record-row-sub">{t("records.kind.skeleton")} / {formatDate(r.createdAt)}</span>
+                        <span className="record-row-sub">{kindLabel(r)} / {formatDate(r.createdAt)}</span>
                       </span>
                       <span className="record-row-meta tabular-nums">
                         {(r.video.durationMs / 1000).toFixed(1)} s · {r.video.width}×{r.video.height} · {Math.round(r.video.fps)} fps

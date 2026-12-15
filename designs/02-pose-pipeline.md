@@ -1,6 +1,6 @@
 # 02 · 视频与姿态管线
 
-> 状态：v0.3 草案 · 更新：2026-10-30（新增第 13 节 P1 实现备注：sample1 端到端）
+> 状态：v0.3 草案 · 更新：2026-10-30（新增第 13 节 P1 实现备注：sample1 端到端；第 14 节球拍检测 R1 实现与首次实测，ADR-017）
 
 管线把一个视频文件（或摄像头流）转换为**已处理的标准姿态轨迹（Processed Pose Track）**，供分析引擎使用。全部在浏览器中执行。
 
@@ -356,3 +356,100 @@ raw 已经是"选定目标、可能降采样"后的数据，因此**不承诺**�
 - **本地历史**（2026-10-30）：底部标签栏"Records / Import / Settings"（08 第 3 节）。Records 列出 IndexedDB 中的分析；打开后从 OPFS 读取 PTRK。原视频不保存：先**只播放骨架**（自带时钟，可播放、逐帧、变速），用户可"Choose original video"，按 SHA-256 校验是同一视频后恢复叠加回放。首次保存后调用 `navigator.storage.persist()`。代码在 `apps/web/src/storage/`（`idb.ts`、`analyses.ts`）和 `src/features/records/`。
 
 **准确性核对**（桌面 Chromium，sample1 的 360 × 640 H.264 副本）：浏览器 full 模型与离线 Python heavy 模型相比，232/232 帧都检出，13 个身体关键点平均相差 2.8 px（画面高度的 0.44%），P95 6.4 px；时间戳差 ≤ 0.5 ms；视频 SHA-256 与本地文件一致。说明旋转、缩放、坐标换算和时间戳都正确。
+
+## 14. 球拍检测与轨迹（ADR-017 阶段 R1，2026-10-30 已实现）
+
+> 只在分析类型为 Tennis 且开启"Racquet detection"时运行；所有输出为 `experimental`。代码：`packages/pose-core/src/racquet.ts`（纯函数）、`src/otrk.ts`（编解码）、`packages/pose-mediapipe`（`createMediaPipeRacquetProvider`）、`apps/web/src/pipeline/pipeline.worker.ts`、`src/features/analyze/racquet-draw.ts`。
+
+### 14.1 流程（每帧，在姿态推理之后）
+
+```mermaid
+flowchart LR
+  P[已旋转缩放的帧] --> Q[Pose 推理]
+  Q --> R[持拍手腕 ROI]
+  R --> S[RacquetProvider<br/>检测 tennis racket]
+  S --> T[关联门控<br/>距手腕最近]
+  T --> U[Raw Racquet Track<br/>OTRK]
+```
+
+- **ROI**：以本帧**持拍手腕**为中心取正方形，边长 = 3 × 躯干长度（肩中点到髋中点，推理图像像素；球拍约 1.4 倍躯干长，2.5 倍在手臂伸直时会切掉拍头），最小 160 px，到边缘时**平移而不缩小**，保持正方形。持拍手来自本次分析的设置（运动员档案实现前的临时快照，ADR-015），为 `unknown` 时两腕各裁一次，取门控后最近的候选。手腕或肩 / 髋 visibility < 0.5 时该帧球拍为 `missing`，不做全帧回退。
+- **检测**：ROI 从推理图像绘制到模型输入大小的正方形 OffscreenCanvas（Lite0 320²、Lite2 448²），`ObjectDetector` 用 **IMAGE 模式**（持拍手未知时同一帧检测两次，VIDEO 模式要求时间戳严格递增，不允许），坐标映射回显示像素。`scoreThreshold = 0.3`、`maxResults = 3`。
+- **关联门控**：候选框中心到持拍手腕的距离 ≤ 1.5 × 躯干长度，且框面积不大于 ROI 的 90%；多个候选取距离最近者。不满足时为 `rejected`；对手、地上的球拍或球童手里的球拍由此排除。
+- **派生点**：`racquet.center`（框中心）；`racquet.head_est`（框四个角中**距持拍手腕最远**的角，即沿框对角线远离握把的一端）。后者是粗略代理：框是轴对齐的，球拍朝向近乎水平或竖直时误差最大。
+
+### 14.2 RacquetProvider 接口
+
+```ts
+export interface RacquetProvider<TImage = unknown> {
+  readonly id: string;               // 例："mediapipe.efficientdet_lite0@tasks-vision-1.2.0"
+  readonly delegate: 'GPU' | 'CPU';
+  readonly modelSha256: string;
+  readonly inputSize: number;        // ROI 绘制成的正方形边长
+  // 同步调用，异步由 Worker 边界提供；框为输入图像像素
+  detect(image: TImage): Array<{ box: [number, number, number, number]; score: number }>;
+  dispose(): void;
+}
+```
+
+框坐标由管线映射回显示坐标（`roiToImage`）；`score` 只用于门控。
+
+### 14.3 后处理（R1）
+
+- **不插补、不平滑**：拍头在 60 fps 下一帧可移动数十厘米，插补出的点没有意义；检测不到就断开轨迹。`interpolated` 状态保留给以后。
+- 尖峰剔除：某帧 `racquet.center` 到**前后两个相邻 observed 帧**的位移都超过 `60 躯干长/s × 时间差` 时，该帧标为 `rejected`（只拒绝孤立跳变，快速但连贯的挥拍不受影响；一侧不是 observed 时不判断）。
+- 人物切换、推理分段边界、时间不可信段与姿态轨迹共用硬边界。
+
+### 14.4 文件格式 OTRK v1（与 PTRK 并列）
+
+```text
+┌──────────────────────────────────────────────┐
+│ magic "OTRK" (4B) │ version u16 │ headerLen u32 │   little-endian
+├──────────────────────────────────────────────┤
+│ header (UTF-8 JSON)，补齐到 8 字节对齐         │
+├──────────────────────────────────────────────┤
+│ timestamps Float64[F] │ 与 raw PTRK 逐帧相同（tPlay，ms）
+│ state      Uint8[F]   │ 0 observed，1 interpolated（保留），2 missing，3 rejected
+│ box        Int16[F×4] │ x0, y0, x1, y1：显示坐标像素 ×4；缺失为 -32768
+│ score      Int16[F]   │ ×10000；缺失为 -32768
+│ roi        Int16[F×4] │ 本帧裁剪区域（像素 ×4），用于复现与诊断
+└──────────────────────────────────────────────┘
+整体 gzip
+```
+
+- Header：`schema: "otrk/1"`、`object: "tennis_racket"`、`frames`、`video { sha256, displayWidth, displayHeight }`、`provider { id, modelSha256, delegate, inputSize }`、`roi { anchor: "racquet_wrist", sideTorso: 3, minPx: 160 }`、`gating { minWristVisibility: 0.5, scoreMin: 0.3, maxWristDistTorso: 1.5, maxRoiAreaRatio: 0.9, maxSpeedTorsoPerS: 60 }`、`dominantHand`、`createdAt`。
+- **读取校验**：与 PTRK 相同的大小、帧数和 header 上限；`frames` 与 timestamps 必须与同一分析的 raw PTRK 完全一致；state 只能取已定义值；box 满足 x0 < x1、y0 < y1；数值有限。
+- 大小估算：30 s @ 60 fps（1800 帧）约 50 KB，gzip 后约 15–30 KB。
+- 存储：`analyses/<id>/racquet.otrk.gz`，在 `raw.ptrk.gz` 之后、`manifest.json` 之前写入；启动对账时作为可选文件校验（缺失或损坏时该分析仍可用，球拍层标为不可用）。
+
+### 14.5 Manifest 与重算边界
+
+- manifest 的 recipe 增加 `analysisType: "tennis"`、`athlete { dominantHand }`、`racquet { providerId, modelSha256, delegate, inputSize, detectorScoreThreshold, maxResults, roi, gating, otrkSha256 }`，进入 `recipeHash`；仅骨架分析不加这些键，已有分析的哈希不变。
+- 改门控参数可从 OTRK 重算（OTRK 只存关联后的结果，因此放宽门控、找回被排除的候选需要原视频）；改检测模型或 ROI 需要原视频。
+
+### 14.6 性能与验证（R1 spike）
+
+- 诊断与 Run report 增加"Racquet detection"阶段：每帧 P50 / P95、检出帧比例、门控剔除比例。
+- 在 iPhone 上用 30 s 1080p60 网球片段比较 Lite0 / Lite2 × GPU；目标仍是总耗时 ≤ 3× 视频时长，超出时按 ADR-017 的降级顺序处理。
+- 验证集（需用户提供网球片段，Q16）：每次挥拍窗口内每 4 帧人工标注拍头顶端和握把末端；统计挥拍窗口检出率、`racquet.center` 与 `racquet.head_est` 到标注点的误差（像素 / 躯干长度），覆盖正手、反手、背光、近 / 远端球员、画面中有其他球拍。
+
+### 14.7 实现备注与首次实测（2026-10-30）
+
+- **模型**（自托管，`prepare-vendor.mjs` 下载并校验；许可证 Apache-2.0，来源 Kaggle `tensorflow/efficientdet` TFLite 模型卡，2026-10-30 核对）：
+  - `…/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite`，7.25 MB，SHA-256 `4b591000…`；
+  - `…/efficientdet_lite2/float16/1/efficientdet_lite2.tflite`，12.1 MB，SHA-256 `5d4ebec1…`。
+  - `/1/` 与 `/latest/` 字节相同（姿态模型不同），仍固定 `/1/`。
+- **同一 Worker 里的第二个 MediaPipe 任务**：tasks-vision 用 `import()` 加载 WASM loader，读取 `self.ModuleFactory` 后把它清空。第二次 `import()` 同一 URL 会命中模块缓存、不再执行，报"ModuleFactory not set"。对 GPU→CPU 回退重建同样成立。修正：每个任务给 `wasmLoaderPath` 加 `?instance=n`（`pose-mediapipe` 的 `freshFileset`）。
+- **解码 flush 卡住（已有缺陷，骨架分析同样触发）**：原实现 `await decoder.flush()` 期间不处理、不关闭输出帧。输出帧池用尽后 flush 永不完成，进度停在最后十几帧，取消也无效。chase_swing 的 1080p H.264 副本稳定复现。修正：flush 期间继续处理队列，检查取消，10 s 无进展报"decoder flush stalled"。
+- **首次实测**（桌面 Chromium GPU；`chase_swing.mov` 的 1080p H.264 临时副本，原片为 4K HEVC Main10 SDR，桌面浏览器不能解码；29.97 fps，611 帧，20.4 s，后方视角，姿态 551/611 帧）：
+
+| 设置 | 球拍检出 / 已搜索帧 | 门控剔除 | 检测每帧 P50 / P95 | 总耗时 ÷ 视频时长 |
+|---|---|---|---|---|
+| 仅骨架（对照） | — | — | — | 0.54× |
+| Lite0 · 右手 | 261 / 376（69%） | 2 | 35 / 46 ms | 1.34× |
+| Lite0 · 未知（两腕） | 290 / 413（70%） | 6 | 36 / 82 ms | 1.60× |
+| Lite2 · 右手 | 315 / 376（84%） | 3 | 80 / 202 ms | 3.39× |
+
+  - 未搜索的帧（约 200 帧）是持拍手腕或肩 / 髋 visibility < 0.5，多在转身和走动中。
+  - 取 Lite0 为默认：iPhone 上姿态本身约 53 ms/帧，Lite2 大概率超出 3× 目标。
+  - 目测：第 421 帧框在拍上，轨迹连续；走动时下垂的拍也能检出。
+  - 准确性尚未量化（无标注）。

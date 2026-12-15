@@ -1,4 +1,8 @@
+import { t } from "@/messages";
 import type { AnalysisRecord } from "@/storage/analyses";
+
+export const kindLabel = (r: Pick<AnalysisRecord, "kind">) =>
+  t(r.kind === "tennis" ? "records.kind.tennis" : "records.kind.skeleton");
 
 const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 

@@ -1,6 +1,20 @@
 /// <reference lib="webworker" />
-import { createWithFallback } from "@action-tracker/pose-mediapipe";
-import type { PoseProvider, RawPoseFrame } from "@action-tracker/pose-core";
+import { createRacquetWithFallback, createWithFallback } from "@action-tracker/pose-mediapipe";
+import {
+  DEFAULT_RACQUET_GATING,
+  DEFAULT_RACQUET_ROI,
+  RACQUET_STATE,
+  boxCenter,
+  racquetRoi,
+  rejectSpikes,
+  roiToImage,
+  selectRacquet,
+  type Box,
+  type Point2,
+  type PoseProvider,
+  type RacquetProvider,
+  type RawPoseFrame,
+} from "@action-tracker/pose-core";
 import {
   FRAME_FLAG,
   KP_STATE,
@@ -11,18 +25,30 @@ import {
   quantUnit,
   recipeHash,
   sha256Hex,
+  writeOtrkFile,
   writePtrkFile,
+  type OtrkTrack,
   type PtrkHeader,
   type PtrkTrack,
 } from "@action-tracker/pose-core/io";
-import { MODELS, WASM_BASE } from "./assets.ts";
+import { MODELS, RACQUET_MODELS, WASM_BASE } from "./assets.ts";
 import { PipelineError, demux, type DemuxedVideo } from "./demux.ts";
 import { inferenceScale, nextDetectTimestamp, percentile, uprightTransform } from "./frame-math.ts";
 import { writeOpfsFile } from "./opfs.ts";
-import type { ErrorCode, FromWorker, PipelineOptions, RunSummary, Timings, ToWorker } from "./protocol.ts";
+import type {
+  DominantHand,
+  ErrorCode,
+  FromWorker,
+  PipelineOptions,
+  RacquetSummary,
+  RunSummary,
+  Timings,
+  ToWorker,
+} from "./protocol.ts";
 import {
   MANIFEST_FILE,
   PTRK_FILE,
+  RACQUET_FILE,
   commitAnalysis,
   lockName,
   recordsFromTrack,
@@ -48,20 +74,43 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   else if (msg.type === "cancel") cancelled = true;
 };
 
+interface FrameRacquet {
+  state: number;
+  /** Display px. */
+  box?: Box;
+  score?: number;
+  roi?: Box;
+  /** Torso length in display px; NaN when unknown. */
+  torso: number;
+  searched: boolean;
+}
+
 interface FrameResult {
   tMs: number;
   pose: RawPoseFrame["poses"][number] | undefined;
+  racquet?: FrameRacquet;
+}
+
+async function fetchVerified(url: string, sha256: string) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`model HTTP ${res.status}`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const got = await sha256Hex(bytes);
+  if (got !== sha256) throw new Error(`model sha256 mismatch: ${got}`);
+  return bytes;
 }
 
 async function loadModel(variant: PipelineOptions["model"]) {
   const m = MODELS[variant];
-  const res = await fetch(m.url);
-  if (!res.ok) throw new Error(`model HTTP ${res.status}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  const sha256 = await sha256Hex(bytes);
-  if (sha256 !== m.sha256) throw new Error(`model sha256 mismatch: ${sha256}`);
-  return { variant: m.variant, bytes, sha256 };
+  return { variant: m.variant, bytes: await fetchVerified(m.url, m.sha256), sha256: m.sha256 };
 }
+
+const joint = (name: string) => MEDIAPIPE_POSE_33.indexOf(name);
+const WRIST = { left: joint("left_wrist"), right: joint("right_wrist") } as const;
+const TORSO_SIDES = [
+  [joint("left_shoulder"), joint("left_hip")],
+  [joint("right_shoulder"), joint("right_hip")],
+] as const;
 
 async function run(analysisId: string, file: File, options: PipelineOptions) {
   const t: Timings = {
@@ -79,10 +128,17 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
   };
   const tStart = performance.now();
   let provider: PoseProvider<TexImageSource> | undefined;
+  let racquetProvider: RacquetProvider<TexImageSource> | undefined;
   let decoder: VideoDecoder | undefined;
   const queue: VideoFrame[] = [];
+  const racquetVariant = options.analysisType === "tennis" ? (options.racquet ?? null) : null;
+  const hand: DominantHand = options.dominantHand ?? "unknown";
+  const rt = { loadMs: 0, initMs: 0, cropMs: 0, detectMs: 0 };
+  let racquetGpuError: string | undefined;
   try {
     post({ type: "stage", stage: "loadModel" });
+    // Absolute URL: Vite dev rewrites relative dynamic imports (adds ?import), which breaks /public files.
+    const wasmBase = new URL(WASM_BASE, self.location.href).href;
     let t0 = performance.now();
     let model;
     try {
@@ -94,14 +150,41 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
     t0 = performance.now();
     let created;
     try {
-      // Absolute URL: Vite dev rewrites relative dynamic imports (adds ?import), which breaks /public files.
-      const wasmBase = new URL(WASM_BASE, self.location.href).href;
       created = await createWithFallback({ wasmBase, model, numPoses: 1 }, options.delegate);
     } catch (err) {
       throw Object.assign(new Error(String(err)), { code: "modelLoadFailed" as ErrorCode });
     }
     provider = created.provider;
     t.modelInitMs = performance.now() - t0;
+
+    if (racquetVariant) {
+      const m = RACQUET_MODELS[racquetVariant];
+      try {
+        t0 = performance.now();
+        const bytes = await fetchVerified(m.url, m.sha256);
+        rt.loadMs = performance.now() - t0;
+        t0 = performance.now();
+        const rc = await createRacquetWithFallback(
+          {
+            wasmBase,
+            model: { variant: m.variant, bytes, sha256: m.sha256, inputSize: m.inputSize },
+            scoreThreshold: DEFAULT_RACQUET_GATING.scoreMin,
+            maxResults: 3,
+          },
+          options.delegate,
+        );
+        racquetProvider = rc.provider;
+        racquetGpuError = rc.gpuError;
+        rt.initMs = performance.now() - t0;
+      } catch (err) {
+        throw Object.assign(new Error(String(err)), { code: "modelLoadFailed" as ErrorCode });
+      }
+    }
+    const roiSize = racquetProvider?.inputSize ?? 1;
+    const roiCanvas = new OffscreenCanvas(roiSize, roiSize);
+    const roiCtx = racquetProvider ? roiCanvas.getContext("2d", { alpha: false }) : null;
+    const detectTimes: number[] = [];
+    const searchHands: Array<"left" | "right"> = hand === "unknown" ? ["right", "left"] : [hand];
 
     post({ type: "stage", stage: "probe" });
     let video: DemuxedVideo | undefined;
@@ -115,6 +198,62 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
     const results: FrameResult[] = [];
     const inferTimes: number[] = [];
     let lastProgress = 0;
+
+    /** Searches a wrist-centred crop of the inference image (02 §14.1); returns display-px results. */
+    const findRacquet = (pose: FrameResult["pose"], src: OffscreenCanvas): FrameRacquet => {
+      const p = video!.probe;
+      const kx = p.displayWidth / src.width;
+      const ky = p.displayHeight / src.height;
+      const g = DEFAULT_RACQUET_GATING;
+      const miss: FrameRacquet = { state: RACQUET_STATE.missing, torso: Number.NaN, searched: false };
+      if (!pose) return miss;
+      const pt = (j: number) => {
+        const x = pose.image[j * 4] as number;
+        const y = pose.image[j * 4 + 1] as number;
+        const v = pose.image[j * 4 + 3] as number;
+        return Number.isFinite(x) && Number.isFinite(y) && v >= g.minWristVisibility
+          ? { x: x * src.width, y: y * src.height }
+          : null;
+      };
+      const lengths = TORSO_SIDES.map(([s, h]) => [pt(s), pt(h)] as const)
+        .filter((ab): ab is readonly [Point2, Point2] => !!ab[0] && !!ab[1])
+        .map(([a, b]) => Math.hypot(a.x - b.x, a.y - b.y));
+      if (!lengths.length) return miss;
+      const torso = lengths.reduce((a, b) => a + b, 0) / lengths.length;
+      const out: FrameRacquet = { ...miss, torso: torso * kx };
+      let best: { box: Box; score: number; dist: number; roi: Box } | undefined;
+      let rejected = false;
+      let spent = 0;
+      for (const side of searchHands) {
+        const wrist = pt(WRIST[side]);
+        if (!wrist) continue;
+        const roi = racquetRoi(wrist, torso, src.width, src.height, DEFAULT_RACQUET_ROI);
+        if (!roi) continue;
+        let tp = performance.now();
+        roiCtx!.drawImage(src, roi[0], roi[1], roi[2] - roi[0], roi[3] - roi[1], 0, 0, roiSize, roiSize);
+        rt.cropMs += performance.now() - tp;
+        tp = performance.now();
+        const candidates = racquetProvider!
+          .detect(roiCanvas)
+          .map((c) => ({ box: roiToImage(c.box, roi, roiSize), score: c.score }));
+        spent += performance.now() - tp;
+        out.searched = true;
+        out.roi ??= roi;
+        const sel = selectRacquet(candidates, wrist, torso, roi, g);
+        if (sel === "rejected") rejected = true;
+        else if (sel && (!best || sel.distTorso < best.dist)) {
+          best = { box: sel.candidate.box, score: sel.candidate.score, dist: sel.distTorso, roi };
+        }
+      }
+      if (out.searched) {
+        rt.detectMs += spent;
+        detectTimes.push(spent);
+      }
+      const toDisplay = (b: Box): Box => [b[0] * kx, b[1] * ky, b[2] * kx, b[3] * ky];
+      if (out.roi) out.roi = toDisplay(out.roi);
+      if (best) return { ...out, state: RACQUET_STATE.observed, box: toDisplay(best.box), score: best.score, roi: toDisplay(best.roi) };
+      return { ...out, state: rejected ? RACQUET_STATE.rejected : RACQUET_STATE.missing };
+    };
 
     const processFrame = (frame: VideoFrame) => {
       const p = video!.probe;
@@ -141,7 +280,8 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
       const dt = performance.now() - tp;
       t.inferMs += dt;
       inferTimes.push(dt);
-      results.push({ tMs, pose: out.poses[0] });
+      const racquet = racquetProvider ? findRacquet(out.poses[0], canvas!) : undefined;
+      results.push({ tMs, pose: out.poses[0], ...(racquet && { racquet }) });
 
       const now = performance.now();
       if (now - lastProgress > 100) {
@@ -203,10 +343,40 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
       },
     });
     if (!video || !decoder) throw new PipelineError("noVideoTrack", "no video");
-    const tf = performance.now();
-    await decoder.flush();
-    t.decodeWaitMs += performance.now() - tf;
-    while (queue.length) processFrame(queue.shift()!);
+    // Keep closing frames while flushing: the decoder's output pool is small and flush() never
+    // resolves while all its frames sit unprocessed in our queue.
+    let flushed = false;
+    let flushError: unknown;
+    decoder.flush().then(
+      () => {
+        flushed = true;
+        wake?.();
+      },
+      (err: unknown) => {
+        flushError = err;
+        flushed = true;
+        wake?.();
+      },
+    );
+    let stalledSince = performance.now();
+    while (!flushed || queue.length) {
+      if (cancelled) throw new PipelineError("cancelled", "cancelled");
+      if (decodeError) throw new PipelineError("decodeFailed", decodeError);
+      if (queue.length) {
+        while (queue.length) processFrame(queue.shift()!);
+        stalledSince = performance.now();
+        await new Promise((r) => setTimeout(r, 0));
+        continue;
+      }
+      if (performance.now() - stalledSince > 10_000) throw new PipelineError("decodeFailed", "decoder flush stalled");
+      const tw = performance.now();
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+        setTimeout(resolve, 20);
+      });
+      t.decodeWaitMs += performance.now() - tw;
+    }
+    if (flushError) throw new PipelineError("decodeFailed", String(flushError));
     if (decodeError) throw new PipelineError("decodeFailed", decodeError);
     if (results.length === 0) throw new PipelineError("decodeFailed", "decoder produced no frames");
     post({ type: "progress", done: results.length, total: results.length });
@@ -219,6 +389,24 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
     const track = buildRawTrack(unique, video, provider, await videoHash, options);
     const ptrkGz = await writePtrkFile(track);
     const rawPtrkSha256 = await sha256Hex(ptrkGz);
+    let racquetTrack: OtrkTrack | undefined;
+    let otrkGz: Uint8Array | undefined;
+    let spikes = 0;
+    if (racquetProvider) {
+      ({ track: racquetTrack, spikes } = buildRacquetTrack(unique, track.header, racquetProvider, hand));
+      otrkGz = await writeOtrkFile(racquetTrack);
+    }
+    const racquetRecipe = racquetProvider && {
+      providerId: racquetProvider.id,
+      modelSha256: racquetProvider.modelSha256,
+      delegate: racquetProvider.delegate,
+      inputSize: racquetProvider.inputSize,
+      detectorScoreThreshold: DEFAULT_RACQUET_GATING.scoreMin,
+      maxResults: 3,
+      roi: { anchor: "racquet_wrist", ...DEFAULT_RACQUET_ROI },
+      gating: DEFAULT_RACQUET_GATING,
+      otrkSha256: await sha256Hex(otrkGz!),
+    };
     const recipe = {
       schema: "recipe/1",
       input: { videoSha256: track.header.video.sha256, rawPtrkSha256 },
@@ -240,6 +428,12 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
       },
       timeMap: track.header.timeMap,
       target: track.header.target,
+      // Only tennis runs add these keys, so skeleton recipes (and their hashes) are unchanged.
+      ...(options.analysisType === "tennis" && {
+        analysisType: "tennis",
+        athlete: { dominantHand: hand },
+        racquet: racquetRecipe ?? null,
+      }),
       postprocess: null,
       analysis: null,
     };
@@ -248,12 +442,38 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
 
     te = performance.now();
     const ptrkPath = await writeOpfsFile(analysisId, PTRK_FILE, ptrkGz);
+    if (otrkGz) await writeOpfsFile(analysisId, RACQUET_FILE, otrkGz);
     t.saveMs = performance.now() - te;
 
     const sorted = [...inferTimes].sort((a, b) => a - b);
     t.inferP50Ms = percentile(sorted, 50);
     t.inferP95Ms = percentile(sorted, 95);
     t.totalMs = performance.now() - tStart;
+
+    let racquetSummary: RacquetSummary | undefined;
+    if (racquetProvider && racquetTrack && racquetVariant) {
+      const st = racquetTrack.state;
+      const count = (s: number) => st.reduce((n, v) => n + (v === s ? 1 : 0), 0);
+      const dSorted = [...detectTimes].sort((a, b) => a - b);
+      racquetSummary = {
+        model: racquetVariant,
+        providerId: racquetProvider.id,
+        delegate: racquetProvider.delegate,
+        ...(racquetGpuError && { gpuError: racquetGpuError }),
+        modelSha256: racquetProvider.modelSha256,
+        dominantHand: hand,
+        framesSearched: unique.filter((r) => r.racquet?.searched).length,
+        framesObserved: count(RACQUET_STATE.observed),
+        framesRejected: count(RACQUET_STATE.rejected),
+        framesSpikes: spikes,
+        otrkBytes: otrkGz?.length ?? 0,
+        timings: {
+          ...rt,
+          detectP50Ms: percentile(dSorted, 50),
+          detectP95Ms: percentile(dSorted, 95),
+        },
+      };
+    }
 
     const summary: RunSummary = {
       analysisId,
@@ -272,6 +492,7 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
       recipeHash: hash,
       opfsPath: ptrkPath,
       timings: { ...t },
+      ...(racquetSummary && { racquet: racquetSummary }),
     };
     const manifest = {
       schema: "manifest/1",
@@ -294,6 +515,7 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
       recipeHash: hash,
       ptrkBytes: ptrkGz.length,
       fileName: file.name,
+      kind: options.analysisType === "tennis" ? "tennis" : "skeleton",
       summary,
     });
     await commitAnalysis(records.analysis, records.recording);
@@ -301,7 +523,11 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
     const transfer = [track.timestamps.buffer, track.flags.buffer, track.kpState.buffer, track.image.buffer];
     if (track.world) transfer.push(track.world.buffer);
     if (track.presence) transfer.push(track.presence.buffer);
-    post({ type: "done", summary, track }, transfer);
+    if (racquetTrack) {
+      const r = racquetTrack;
+      transfer.push(r.timestamps.buffer, r.state.buffer, r.box.buffer, r.score.buffer, r.roi.buffer);
+    }
+    post({ type: "done", summary, track, ...(racquetTrack && { racquet: racquetTrack }) }, transfer);
   } catch (err) {
     for (const f of queue) f.close();
     await removeAnalysisDir(analysisId).catch(() => undefined);
@@ -311,7 +537,56 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
   } finally {
     if (decoder && decoder.state !== "closed") decoder.close();
     provider?.dispose();
+    racquetProvider?.dispose();
   }
+}
+
+function buildRacquetTrack(
+  results: FrameResult[],
+  pose: PtrkHeader,
+  provider: RacquetProvider<TexImageSource>,
+  hand: DominantHand,
+): { track: OtrkTrack; spikes: number } {
+  const f = results.length;
+  const timestamps = Float64Array.from(results, (r) => r.tMs);
+  const state = new Uint8Array(f).fill(RACQUET_STATE.missing);
+  const box = new Int16Array(f * 4).fill(PTRK_MISSING);
+  const score = new Int16Array(f).fill(PTRK_MISSING);
+  const roi = new Int16Array(f * 4).fill(PTRK_MISSING);
+  const centers: Array<Point2 | null> = [];
+  const torso = new Float64Array(f);
+  results.forEach((r, i) => {
+    const rq = r.racquet;
+    torso[i] = rq?.torso ?? Number.NaN;
+    centers.push(rq?.box ? boxCenter(rq.box) : null);
+    if (!rq) return;
+    state[i] = rq.state;
+    if (rq.box) box.set(rq.box.map(quantPx), i * 4);
+    if (rq.score !== undefined) score[i] = quantUnit(rq.score);
+    if (rq.roi) roi.set(rq.roi.map(quantPx), i * 4);
+  });
+  const spikes = rejectSpikes(timestamps, centers, torso, state, DEFAULT_RACQUET_GATING.maxSpeedTorsoPerS);
+  return {
+    spikes,
+    track: {
+      header: {
+        schema: "otrk/1",
+        object: "tennis_racket",
+        frames: f,
+        video: { sha256: pose.video.sha256, displayWidth: pose.video.displayWidth, displayHeight: pose.video.displayHeight },
+        provider: { id: provider.id, modelSha256: provider.modelSha256, delegate: provider.delegate, inputSize: provider.inputSize },
+        dominantHand: hand,
+        roi: { anchor: "racquet_wrist", ...DEFAULT_RACQUET_ROI },
+        gating: DEFAULT_RACQUET_GATING,
+        createdAt: pose.createdAt,
+      },
+      timestamps,
+      state,
+      box,
+      score,
+      roi,
+    },
+  };
 }
 
 function buildRawTrack(

@@ -1,6 +1,6 @@
 # Action Tracker 设计文档
 
-> 状态：**v0.3 设计 + P1 本地脚手架（未部署）** · 更新：2026-10-30（Q12 已确认；MASTER v0.3 采用 SpaceX-inspired 黑白排版方向；ADR-014 shadcn/ui + Tailwind，ADR-015 持拍手与反手类型属于运动员档案，ADR-016 UI 视觉方向）
+> 状态：**v0.3 设计 + P1 本地脚手架（未部署）** · 更新：2026-10-30（Q12 已确认；MASTER v0.3 采用 SpaceX-inspired 黑白排版方向；ADR-014 shadcn/ui + Tailwind，ADR-015 持拍手与反手类型属于运动员档案，ADR-016 UI 视觉方向；ADR-017 球拍检测 R1 已实现）
 
 Action Tracker 是一个网页应用：把运动视频转换为人体骨架数据，再按运动项目（网球、健身）进行动作测量，输出次数、阶段、关节角度、节奏，以及每个指标是否可信。**v1 只做测量，不做动作纠错。**
 

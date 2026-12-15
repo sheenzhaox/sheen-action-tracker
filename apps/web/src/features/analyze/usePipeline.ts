@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PtrkTrack } from "@action-tracker/pose-core/io";
+import type { OtrkTrack, PtrkTrack } from "@action-tracker/pose-core/io";
 import type { ErrorCode, FromWorker, PipelineOptions, ProbeInfo, RunSummary, Stage, ToWorker } from "@/pipeline/protocol";
 import { REFERENCE_SETTING } from "@/pipeline/assets";
 import { hashFile } from "@/pipeline/hash";
@@ -15,13 +15,16 @@ export type Comparison =
 export type PipelineState =
   | { status: "idle" }
   | { status: "running"; stage: Stage; probe?: ProbeInfo; done: number; total: number }
-  | { status: "done"; summary: RunSummary; track: PtrkTrack; file: File; comparison: Comparison }
+  | { status: "done"; summary: RunSummary; track: PtrkTrack; racquet?: OtrkTrack; file: File; comparison: Comparison }
   | { status: "error"; code: ErrorCode; detail: string };
 
 export const DEFAULT_OPTIONS: PipelineOptions = {
   model: REFERENCE_SETTING.model,
   delegate: "GPU",
   inferenceLongEdge: REFERENCE_SETTING.inferenceLongEdge,
+  analysisType: "skeleton",
+  dominantHand: "right",
+  racquet: "lite0",
 };
 
 const isReference = (o: PipelineOptions) =>
@@ -90,7 +93,14 @@ export function usePipeline() {
             case "progress":
               return s.status === "running" ? { ...s, done: msg.done, total: msg.total } : s;
             case "done":
-              return { status: "done", summary: msg.summary, track: msg.track, file, comparison: { status: "pending" } };
+              return {
+                status: "done",
+                summary: msg.summary,
+                track: msg.track,
+                ...(msg.racquet && { racquet: msg.racquet }),
+                file,
+                comparison: { status: "pending" },
+              };
             case "error":
               return { status: "error", code: msg.code, detail: msg.detail };
           }

@@ -6,6 +6,7 @@
 
 - **阶段**：**P1 本地原型进行中**（2026-10-30 起）。P0 设计 v0.3 + UI/UX v0.2 已定稿；Q1–Q13 全部回应；UI 方案 **C** + shadcn/ui + Tailwind（ADR-014）。
 - **P1 进度**：脚手架 ✅ → iPhone 诊断 ✅ → **sample1 端到端 ✅** → iPhone 实测 4K H.264 ✅（1.64×）→ **iPhone 原始 sample1.MOV（HEVC HDR、竖屏）✅** → 性能测试设置 ✅ → **本地历史 Records ✅** → 待：iPhone 上各设置对比；后处理；单腿蹲测量。
+- **分支 `feature/racquet-detection`**（2026-10-30，未提交、未推送）：**球拍检测 R1 已实现**（ADR-017 Accepted），桌面用 chase_swing 验证通过；待 iPhone 实测与人工标注验证。
 - **云资源**：1 个 Worker `action-tracker`，地址 https://action-tracker.sheenzhaox.workers.dev（2026-10-30 部署，用户授权；当前 Version `3d123c78-9489-457d-b04d-dbc6d8865ddf`；无 D1 / R2 / Access）。代码在公开 GitHub 仓库 [sheenzhaox/sheen-action-tracker](https://github.com/sheenzhaox/sheen-action-tracker)（`main`）
 - **UI 原型**：界面只做英文；组件与框架仍为 shadcn/ui + Tailwind（ADR-014），应用 Records / Import 已实现 [SpaceX-inspired 黑白排版方向](designs/08-ui-ux.md)（ADR-016）；手机仍使用三项底部导航，主题仍跟随系统；回放 C 原型继续作为骨架叠加参考。
 - **设计文档**：[designs/README.md](designs/README.md)
@@ -31,6 +32,10 @@
    2. **sample1 端到端** ✅ 2026-10-30 已实现并部署（见日志）。**待办：用户在 iPhone 上用原始 sample1.MOV（HEVC Main10 HDR 4K）跑一次，贴回 Run report。** 重点看 HEVC 解码是否成功、HDR 画面颜色、推理每帧耗时、总耗时与视频时长之比。
    3. 正面单腿蹲测量（髋下降、膝 FPPA）作为管线验收，fixtures 用 sample1 的 PTRK + 人工标注。
    4. 网球素材到位后（3–5 段，要求见 [03 第 5.5 节](designs/03-analysis-packs.md)）实现 `tennis.groundstroke` 检测并把 C 的网球模式换成真实叠加。
+   5. **球拍检测 R1**（分支 `feature/racquet-detection`）：✅ 2026-10-30 已实现（见日志）。待办：
+      1. 用户在 iPhone 上用原始 `chase_swing.mov`（4K HEVC Main10）跑 Tennis · Right · Lite0，贴回 Run report，确认总耗时是否 ≤ 3×。
+      2. 标注 chase_swing 的拍头 / 握把点（挥拍窗口每 4 帧），算检出率与误差；素材增到 3–5 段。
+      3. 拍摄 60 fps 片段：当前只有 30 fps，挥拍中段拍头模糊。
 
 ## 待确认问题
 
@@ -51,8 +56,60 @@
 | Q13 | ~~界面语言与配色~~ | 文案管理、P1 工作量 | ✅ **已确认（2026-10-29）：只做英文界面**；偏好 shadcn 风格，布局/风格已选 **C · Mobile focus**；配色暂保持橙色主色 + 深色默认 |
 | Q14 | ~~iPhone 上如何通过 HTTPS 打开开发版？~~ | P1 iPhone 诊断与性能实测 | ✅ **已确认（2026-10-30）：部署到 workers.dev**，iPhone 直接打开线上地址 |
 | Q15 | 开发环境：是否在系统上启用 `pnpm`（`corepack enable pnpm`）？~~何时做第一次 git 提交？~~ | 日常命令 | 暂用 `corepack pnpm ...`；git 部分 ✅ 2026-10-30 已提交并推送到公开仓库 |
+| Q16 | ~~能否提供网球片段做球拍检测验证？~~ | 球拍检出率与误差能否测量、模型档位选择 | ✅ **2026-10-30：目前一段 `videos/chase_swing.mov`**（4K HEVC Main10 SDR，29.97 fps，20.4 s，后方视角）；仍需更多片段（最好 60 fps）与标注 |
+| Q17 | ~~是否批准 ADR-017？~~ | 本分支是否开始写代码 | ✅ **2026-10-30 批准** |
+| Q18 | ~~R1 只给"球拍中心路径 + 估计拍头点"是否可接受？~~ | R1 / R2 范围 | ✅ **2026-10-30 可接受**；R2 另行确认 |
 
 ## 日志
+
+### 2026-10-30 · 球拍检测 R1 实现（ADR-017 Accepted）
+
+用户批准 ADR-017（Q17）和 R1 范围（Q18），提供一段网球素材 `videos/chase_swing.mov`（Q16）。
+
+**实现**（设计与参数见 [02 第 14 节](designs/02-pose-pipeline.md)）：
+- `pose-core`：`racquet.ts`（`RacquetProvider` 接口、持拍手腕 ROI、候选门控、估计拍头点、尖峰剔除，纯函数）；`otrk.ts`（OTRK v1 编解码，读取校验状态 / 框 / 分数 / 时间戳，并检查与 PTRK 逐帧对应）。
+- `pose-mediapipe`：ObjectDetector（IMAGE 模式，只允许 `tennis racket`）+ GPU→CPU 回退。
+- 管线 Worker：每帧姿态后裁 ROI → 检测 → 门控；结束后剔除尖峰，写 `racquet.otrk.gz`；manifest / recipe 加入球拍配置（仅 Tennis 分析，骨架分析哈希不变）。
+- 界面：
+  - Import 加 Analysis type（Skeleton only / Tennis）、Racquet hand、Racquet detection（Off / Lite0 / Lite2）。
+  - 回放叠加球拍框、600 ms 渐隐路径、空心菱形估计拍头点，路径切换 Off / Centre / Est. head；未检出时显示"Racquet not detected"，图例标注 Experimental。
+  - Run report 增加球拍行。
+  - Records 显示 Tennis 类型；详情页从 OPFS 加载并校验球拍轨迹。
+  - 新增 token `--racquet`。
+- 模型 EfficientDet-Lite0 / Lite2 float16 自托管；版本化 URL + 固定 SHA-256；许可证 Apache-2.0（Kaggle 模型卡，2026-10-30 核对）。
+- 测试：pose-core +18（racquet 10、OTRK 8），web +4（racquet-draw）。全部 70 个通过，typecheck 与生产构建通过。
+
+**顺带修复的两个问题**：
+- **同一 Worker 里无法创建第二个 MediaPipe 任务**（"ModuleFactory not set"）：tasks-vision 的 WASM loader 只在第一次 `import()` 时执行。GPU→CPU 回退重建同样会失败，之前没有暴露。给 loader URL 加唯一查询参数解决。
+- **解码 flush 卡住**（已有缺陷）：flush 期间不关闭输出帧，帧池用尽就永远等待，取消也无效。chase_swing 的 1080p H.264 副本在仅骨架模式下也停在 594/611。改为 flush 期间继续处理帧、响应取消、10 s 无进展报错。
+
+**桌面实测**（Chromium GPU；原片是 4K HEVC Main10，桌面浏览器不能解码，用 ffmpeg（conda ai313）在系统临时目录生成 1080p H.264 副本；`videos/` 原片未改动）：
+
+| 设置 | 球拍检出 / 已搜索 | 检测每帧 P50 | 总耗时 ÷ 视频时长 |
+|---|---|---|---|
+| 仅骨架 | — | — | 0.54× |
+| Lite0 · 右手 | 261 / 376（69%） | 35 ms | 1.34× |
+| Lite0 · 未知 | 290 / 413（70%） | 36 ms | 1.60× |
+| Lite2 · 右手 | 315 / 376（84%） | 80 ms | 3.39× |
+
+- 姿态 551/611 帧。约 200 帧没有搜索（持拍手腕或肩 / 髋 visibility < 0.5，多在转身和走动）。
+- 目测：第 421 帧框在拍上，轨迹连续；走动时下垂的拍也能检出。
+- 保存后从 Records 重新打开，球拍轨迹正常加载。
+- **取舍**：Lite2 检出率高约 15 个百分点，但慢一倍以上；iPhone 上姿态本身已约 53 ms/帧，默认取 Lite0，Lite2 作为可选。
+- 准确性未量化（无标注），所有球拍结果仍为 `experimental`。
+
+### 2026-10-30 · 球拍检测分支与设计（ADR-017 Proposed）
+
+- 用户新建分支 `feature/racquet-detection`（基于 `main` `917d5cf`），用于球拍及轨迹检测。提问时用户不在，按仓库规则（架构变更先更新设计并获确认）先写设计，不写代码。
+- **为什么姿态模型不够**：MediaPipe Pose 只有手腕和手部 3 点，握拍和腕角每次挥拍都变，推不出拍头；只能得到手腕 / 手部路径。
+- **核对（2026-10-30）**：已在用的 tasks-vision 1.2.0 含 ObjectDetector（VIDEO 模式、`categoryAllowlist`）；官方 COCO 模型 EfficientDet-Lite0（320²）/ Lite2（448²）/ SSD MobileNetV2 的类别含 `tennis racket` 和 `sports ball`。官方基准（Pixel 6 GPU）：Lite0 约 28 ms、Lite2 约 41–47 ms，iPhone 未测。
+- **提议**（ADR-017；02 第 14 节、03 第 5.7 节、08 第 6.5 节、MASTER 3.3 `--racquet`）：
+  - R1：姿态之后按持拍手腕裁剪 ROI（边长 2.5 × 躯干长度）再检测球拍；只保留靠近持拍手腕的候选。
+  - 输出球拍中心路径与估计拍头点，均 `experimental`；不插补、不输出球拍速度。
+  - 存为新的 OTRK v1，不改 PTRK。
+  - R2（以后另行确认）：用自己的片段和标注，在本机训练球拍关键点模型，得到真实拍头路径。
+- **风险**：每帧多一次推理；60 fps 30 s 片段在 iPhone 上本就估计约 3.2×，加检测后可能明显超过 3× 目标。COCO 模型对模糊拍头的召回未知。没有网球素材就无法验证（Q16）。
+- 待确认：Q16–Q18。
 
 ### 2026-10-30 · SpaceX-inspired UI 生产部署
 

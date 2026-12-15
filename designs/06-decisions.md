@@ -21,6 +21,7 @@
 | 014 | UI 采用方案 C + shadcn/ui + Tailwind CSS v4 | Accepted（用户确认） | 2026-10-30 |
 | 015 | 网球持拍手与反手类型属于运动员档案，不设全局默认 | Accepted（用户确认，Q12） | 2026-10-30 |
 | 016 | 应用采用 SpaceX-inspired 黑白排版视觉方向 | Accepted（用户确认） | 2026-10-30 |
+| 017 | 球拍检测与轨迹：两阶段，R1 用 MediaPipe Object Detector + 持拍手 ROI | Accepted（用户确认 Q17 / Q18） | 2026-10-30 |
 
 ---
 
@@ -226,3 +227,35 @@ v0.3 修订（2026-10-29）：**"可重算"只在以下范围内成立**，不�
 **备选方案**：原样采用 SpaceX 营销页面（全屏英雄视频、无工具导航、纯白 ghost CTA）——不适合重复使用的分析工具，且会违反主按钮与本地视频规则；维持原 zinc 卡片外观——与用户确认的视觉方向不符。
 
 **后果**：深色主题层级更克制，桌面记录页获得更宽的内容空间；浅色主题和已有测量流程不变。新色值、字体与页面规格见 [MASTER v0.3](./design-system/action-tracker/MASTER.md) 和 [08 第 5、11.3 节](./08-ui-ux.md)。
+
+## ADR-017 球拍检测与轨迹：两阶段，R1 用 MediaPipe Object Detector + 持拍手 ROI
+
+**状态**：Accepted（2026-10-30，用户确认 Q17：R1 提前；Q18：R1 只给中心路径 + 估计拍头点）。R1 已在分支 `feature/racquet-detection` 实现，实现参数见 02 第 14 节。
+
+**背景**：
+- 用户 2026-10-30 新建分支 `feature/racquet-detection`，用于实现球拍及轨迹检测。原规划在 P5（YOLO + ONNX Runtime Web，见 01 第 13 节、03 第 5.6 节）。
+- MediaPipe Pose 只给手腕和手部 3 点（pinky / index / thumb），**推不出拍头位置**：握拍角度和腕关节角度每次挥拍都在变，拍头的弧线远大于手腕。
+- 已在用的 `@mediapipe/tasks-vision` 1.2.0 含 `ObjectDetector`（VIDEO 模式、`categoryAllowlist`、`scoreThreshold`）。官方 COCO 模型（EfficientDet-Lite0 320²、EfficientDet-Lite2 448²、SSD MobileNetV2 256²）的 80 类包含 `tennis racket` 和 `sports ball`（2026-10-30 核对官方文档与 labelmap）。
+- 近期没有网球素材（Q12）；本机网络拦截 huggingface，现成的网球专用模型不易获取。
+
+**决策**：
+- **阶段 R1（本分支）：框检测 + 代理轨迹，全部 `experimental`**
+  - 新增 `RacquetProvider` 接口（与 `PoseProvider` 并列，隔离具体模型），首个实现为 MediaPipe ObjectDetector + EfficientDet-Lite（Lite0 默认、Lite2 可选，2026-10-30 桌面实测后确定），`categoryAllowlist: ["tennis racket"]`。
+  - 在同一管线 Worker、同一已旋转缩放的帧上运行：先姿态，再按**持拍手腕 ROI 裁剪**后检测（见 02 第 14 节）。只在分析类型为 Tennis 时启用，可在导入设置中关闭。
+  - 关联门控：候选框必须靠近持拍手腕，多个候选取最近的；否则该帧为 `rejected`。`score` 只用于门控，不作为精度展示。
+  - 输出两条轨迹：**球拍中心路径**（框中心）和**估计拍头点**（框对角线上远离手腕的一端）。两者都是代理量，标 `experimental`；不跨缺口插补、不连线。
+  - 存为新的 **OTRK v1** 文件（与 PTRK 并列，不改 PTRK 格式）；检测器 ID、模型 SHA-256、ROI 与门控参数写入 manifest，进入 `recipeHash`。
+  - 不做球检测；`keyMs` 仍叫"挥拍速度峰值"，球拍框不能确定触球时刻。
+- **阶段 R2（有素材与标注后，另行确认）**：自训练球拍关键点模型（握把末端、拍喉、拍头顶端），得到真实拍头路径。只用许可证允许分发的工具链（如 Apache-2.0 的 MMPose / RTMPose），在本机训练，训练帧不发给第三方。
+
+**备选方案**：
+- 直接 YOLO + ONNX Runtime Web：精度可能更高，但新增运行时；Ultralytics YOLO 为 AGPL-3.0。可作为 R1 实测不达标时的替换（`RacquetProvider` 保证可替换）。
+- 用前臂方向外推拍头：握拍和腕角度可变，误差不可控，作为测量不诚实。
+- 全帧检测不裁剪：远端球员的球拍只有几十像素，缩到 320² 后基本检测不到，且多算无关区域。
+
+**后果**：
+- 每帧多一次推理。iPhone 上姿态推理每帧约 53 ms（P50，4K H.264 实测），60 fps 30 s 片段已估计约 3.2×；加检测后会更慢，需 iPhone 实测。超过目标时的降级顺序：Lite0 → 只在挥拍窗口内检测（需要二次解码）。
+- COCO 模型对运动模糊的拍头召回可能偏低；60 fps、光线充足、快门快的拍摄规范更重要。
+- 分析包接口增加可选的球拍输入（见 03 第 5.7 节）。
+- 召回率与误差必须用真实网球片段 + 人工标注验证（Q16），在此之前所有球拍结果都是 `experimental`。
+- 需要在 `prepare-vendor.mjs` 中加入检测模型（版本化 URL + 固定 SHA-256），加入前核对模型许可证。

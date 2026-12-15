@@ -1,4 +1,12 @@
-import { FRAME_FLAG, readPtrkFile, type PtrkHeader, type PtrkTrack } from "@action-tracker/pose-core/io";
+import {
+  FRAME_FLAG,
+  otrkMatchesPtrk,
+  readOtrkFile,
+  readPtrkFile,
+  type OtrkTrack,
+  type PtrkHeader,
+  type PtrkTrack,
+} from "@action-tracker/pose-core/io";
 import type { RunSummary } from "../pipeline/protocol.ts";
 import { STORE, openDb, request, transactionDone } from "./idb.ts";
 
@@ -27,7 +35,7 @@ export interface AnalysisRecord {
   recordingId: string;
   videoSha256: string;
   createdAt: string;
-  kind: "skeleton";
+  kind: AnalysisKind;
   status: "complete";
   syncState: "local";
   fileName: string;
@@ -46,10 +54,12 @@ export interface AnalysisRecord {
   recovered?: boolean;
 }
 
+export type AnalysisKind = "skeleton" | "tennis";
 export type NewAnalysis = Omit<AnalysisRecord, "recordingId">;
 export type NewRecording = Omit<RecordingRecord, "id">;
 
 export const PTRK_FILE = "raw.ptrk.gz";
+export const RACQUET_FILE = "racquet.otrk.gz";
 export const MANIFEST_FILE = "manifest.json";
 export const lockName = (analysisId: string) => `action-tracker:analysis:${analysisId}`;
 
@@ -68,6 +78,7 @@ export function recordsFromTrack(args: {
   recipeHash: string;
   ptrkBytes: number;
   fileName: string;
+  kind?: AnalysisKind;
   summary?: RunSummary;
   recovered?: boolean;
 }): { analysis: NewAnalysis; recording: NewRecording } {
@@ -90,7 +101,7 @@ export function recordsFromTrack(args: {
       id: args.id,
       videoSha256,
       createdAt: args.createdAt,
-      kind: "skeleton",
+      kind: args.kind ?? "skeleton",
       status: "complete",
       syncState: "local",
       fileName: args.fileName,
@@ -202,6 +213,18 @@ export async function loadTrack(id: string): Promise<PtrkTrack | null> {
   return bytes ? readPtrkFile(bytes) : null;
 }
 
+/** Optional racquet track; null when absent, invalid, or not belonging to `pose` (02 §14.4). */
+export async function loadRacquetTrack(id: string, pose: PtrkTrack): Promise<OtrkTrack | null> {
+  const bytes = await readAnalysisFile(id, RACQUET_FILE);
+  if (!bytes) return null;
+  try {
+    const racquet = await readOtrkFile(bytes);
+    return otrkMatchesPtrk(racquet, pose) ? racquet : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function removeAnalysisDir(id: string): Promise<void> {
   const root = await analysesRoot(false);
   try {
@@ -246,6 +269,7 @@ async function recover(id: string): Promise<{ analysis: NewAnalysis; recording: 
       recipeHash: m.recipeHash,
       ptrkBytes: pBytes.length,
       fileName: m.source?.fileName ?? "Recovered analysis",
+      kind: m.run?.options.analysisType === "tennis" ? "tennis" : "skeleton",
       ...(m.run && { summary: m.run }),
       recovered: true,
     });

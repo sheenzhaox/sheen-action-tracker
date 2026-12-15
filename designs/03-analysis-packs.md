@@ -1,6 +1,6 @@
 # 03 · 分析引擎与运动包
 
-> 状态：v0.3 草案 · 更新：2026-10-30（Q12 / ADR-015：持拍手与反手类型来自运动员档案；4.3 正面 / 侧面可测指标）
+> 状态：v0.3 草案 · 更新：2026-10-30（Q12 / ADR-015：持拍手与反手类型来自运动员档案；4.3 正面 / 侧面可测指标；5.7 球拍轨迹提议，ADR-017）
 
 分析引擎把 **Processed Pose Track** 转为**事件、指标与报告**。网球和健身的差异全部封装在"运动包（Analysis Pack）"中，管线与引擎共用。
 
@@ -272,9 +272,32 @@ stateDiagram-v2
 
 ### 5.6 后续增强（P5）
 
-- 球拍 / 球检测（YOLO 系列 ONNX 模型 + ONNX Runtime Web），得到真实击球时刻和拍面路径。
+- 球检测（触球时刻）和球拍关键点模型（真实拍头路径，ADR-017 阶段 R2）。球拍框检测已提议提前，见第 5.7 节。
 - 球场线检测与单应性（homography）标定，换算真实距离、步法覆盖。
 - RTMPose / RTMW 提供者（含手部关键点）提升握拍与手腕细节。
+
+### 5.7 球拍轨迹（ADR-017 阶段 R1；管线与叠加已实现，分析包输入与指标待 `tennis.groundstroke` 实现时接入）
+
+管线在 Tennis 分析中额外产生球拍轨迹（OTRK，见 02 第 14 节）。分析包通过可选输入读取，**不访问模型输出格式**：
+
+```ts
+export interface AnalysisInputs {
+  pose: ProcessedPoseTrack;
+  racquet?: RacquetTrack;          // 只有派生点：'racquet.center' | 'racquet.head_est'，每帧带 state
+}
+// analyze(inputs, ctx, config)；requirements 增加可选 objects: ['racquet']
+```
+
+| 指标 / 序列 key | 含义 | 状态 |
+|---|---|---|
+| `tennis.racquet_path` | 每次挥拍窗口内 `racquet.center` 的图像平面路径（序列，用于叠加显示） | experimental |
+| `tennis.racquet_head_path_est` | 同上，用 `racquet.head_est`（框对角线代理） | experimental |
+| `tennis.racquet_detection_ratio` | 挥拍窗口内球拍为 `observed` 的帧比例 | 质量信息（不是精度） |
+
+- 测量空间为 `image`；R1 **不输出球拍速度**：框中心不是拍头，图像像素没有尺度，运动模糊会让框变形。
+- 挥拍窗口内检出比例低于 0.5 时，该次挥拍的路径为 `unavailable`（`insufficient_observation`）。
+- 路径只连接相邻的 `observed` 帧；中间有缺失就断开，不插补。
+- 所有球拍结果在真实网球片段 + 人工标注验证之前保持 `experimental`，不进入趋势图。
 
 ## 6. 质量门控（决定每个指标的状态）
 

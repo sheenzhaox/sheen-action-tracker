@@ -10,6 +10,7 @@ export interface SkeletonColors {
   right: string;
   center: string;
   halo: string;
+  racquet: string;
 }
 
 export function readSkeletonColors(el: Element = document.documentElement): SkeletonColors {
@@ -21,6 +22,7 @@ export function readSkeletonColors(el: Element = document.documentElement): Skel
     right: v("--skel-right", "#f97316"),
     center: v("--skel-center", "#f8fafc"),
     halo: v("--skel-halo", "rgb(0 0 0 / 0.75)"),
+    racquet: v("--racquet", "#e879f9"),
   };
 }
 

@@ -23,6 +23,17 @@ const MODELS = [
     url: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
     sha256: "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
   },
+  // Racquet detection (ADR-017): COCO EfficientDet-Lite, Apache-2.0 (Kaggle model card, checked 2026-10-30).
+  {
+    file: "efficientdet_lite0.float16.v1.tflite",
+    url: "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite",
+    sha256: "4b59100025bea1235a84c1038879a6cccc9f6c49f5e41144e91e74d99e780993",
+  },
+  {
+    file: "efficientdet_lite2.float16.v1.tflite",
+    url: "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite",
+    sha256: "5d4ebec1029bc9907aeadb9e7b4ac9cb1da6a19d01ad375210a9ae18ba173302",
+  },
 ];
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");

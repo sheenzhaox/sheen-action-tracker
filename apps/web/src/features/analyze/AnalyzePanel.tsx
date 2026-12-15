@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { t, type MessageKey } from "@/messages";
 import { INFERENCE_LONG_EDGES } from "@/pipeline/assets";
-import type { PipelineOptions } from "@/pipeline/protocol";
+import type { AnalysisType, DominantHand, PipelineOptions, RacquetModelVariant } from "@/pipeline/protocol";
 import { RunReport } from "./RunReport";
 import { SkeletonPlayer } from "./SkeletonPlayer";
 import { DEFAULT_OPTIONS, usePipeline } from "./usePipeline";
@@ -83,6 +83,52 @@ export function AnalyzePanel() {
           <fieldset className="analyze-settings" disabled={running}>
             <legend>{t("analyze.settingsTitle")}</legend>
             <div className="analyze-setting">
+              <span className="analyze-setting-label">{t("settings.analysisType")}</span>
+              <Segmented<AnalysisType>
+                label={t("settings.analysisType")}
+                options={[
+                  { value: "skeleton", label: t("settings.analysisType.skeleton") },
+                  { value: "tennis", label: t("settings.analysisType.tennis") },
+                ]}
+                value={options.analysisType ?? "skeleton"}
+                onChange={(analysisType) => setOptions((o) => ({ ...o, analysisType }))}
+                disabled={running}
+              />
+            </div>
+            {options.analysisType === "tennis" && (
+              <>
+                <div className="analyze-setting">
+                  <span className="analyze-setting-label">{t("settings.hand")}</span>
+                  <Segmented<DominantHand>
+                    label={t("settings.hand")}
+                    options={[
+                      { value: "right", label: t("settings.hand.right") },
+                      { value: "left", label: t("settings.hand.left") },
+                      { value: "unknown", label: t("settings.hand.unknown") },
+                    ]}
+                    value={options.dominantHand ?? "unknown"}
+                    onChange={(dominantHand) => setOptions((o) => ({ ...o, dominantHand }))}
+                    disabled={running}
+                  />
+                </div>
+                <div className="analyze-setting">
+                  <span className="analyze-setting-label">{t("settings.racquet")}</span>
+                  <Segmented<RacquetModelVariant | "off">
+                    label={t("settings.racquet")}
+                    options={[
+                      { value: "off", label: t("settings.racquet.off") },
+                      { value: "lite0", label: t("settings.racquet.lite0") },
+                      { value: "lite2", label: t("settings.racquet.lite2") },
+                    ]}
+                    value={options.racquet ?? "off"}
+                    onChange={(v) => setOptions((o) => ({ ...o, racquet: v === "off" ? null : v }))}
+                    disabled={running}
+                  />
+                  <p className="analyze-hint">{t("settings.racquetHint")}</p>
+                </div>
+              </>
+            )}
+            <div className="analyze-setting">
               <span className="analyze-setting-label">{t("settings.model")}</span>
               <Segmented
                 label={t("settings.model")}
@@ -123,7 +169,7 @@ export function AnalyzePanel() {
 
       {state.status === "done" && (
         <>
-          <SkeletonPlayer file={state.file} track={state.track} />
+          <SkeletonPlayer file={state.file} track={state.track} racquet={state.racquet ?? null} />
           <RunReport summary={state.summary} comparison={state.comparison} />
         </>
       )}

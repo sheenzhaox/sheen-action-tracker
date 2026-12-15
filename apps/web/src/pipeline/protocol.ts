@@ -1,11 +1,20 @@
-import type { PtrkTrack } from "@action-tracker/pose-core/io";
+import type { OtrkTrack, PtrkTrack } from "@action-tracker/pose-core/io";
 
 export type ModelVariant = "full" | "lite";
+export type RacquetModelVariant = "lite0" | "lite2";
+export type AnalysisType = "skeleton" | "tennis";
+export type DominantHand = "right" | "left" | "unknown";
 
 export interface PipelineOptions {
   model: ModelVariant;
   delegate: "GPU" | "CPU";
   inferenceLongEdge: number;
+  /** Absent on runs saved before tennis existed (treated as "skeleton"). */
+  analysisType?: AnalysisType;
+  /** Per-analysis snapshot until athlete profiles exist (ADR-015). */
+  dominantHand?: DominantHand;
+  /** Tennis only; null = racquet detection off. */
+  racquet?: RacquetModelVariant | null;
 }
 
 export interface ProbeInfo {
@@ -42,6 +51,22 @@ export interface Timings {
   totalMs: number;
 }
 
+export interface RacquetSummary {
+  model: RacquetModelVariant;
+  providerId: string;
+  delegate: "GPU" | "CPU";
+  gpuError?: string;
+  modelSha256: string;
+  dominantHand: DominantHand;
+  /** Frames where a usable wrist and torso allowed a search. */
+  framesSearched: number;
+  framesObserved: number;
+  framesRejected: number;
+  framesSpikes: number;
+  otrkBytes: number;
+  timings: { loadMs: number; initMs: number; cropMs: number; detectMs: number; detectP50Ms: number; detectP95Ms: number };
+}
+
 export interface RunSummary {
   analysisId: string;
   options: PipelineOptions;
@@ -60,6 +85,7 @@ export interface RunSummary {
   recipeHash: string;
   opfsPath: string;
   timings: Timings;
+  racquet?: RacquetSummary;
 }
 
 export type ErrorCode =
@@ -79,5 +105,5 @@ export type FromWorker =
   | { type: "stage"; stage: Stage }
   | { type: "probe"; probe: ProbeInfo }
   | { type: "progress"; done: number; total: number }
-  | { type: "done"; summary: RunSummary; track: PtrkTrack }
+  | { type: "done"; summary: RunSummary; track: PtrkTrack; racquet?: OtrkTrack }
   | { type: "error"; code: ErrorCode; detail: string };

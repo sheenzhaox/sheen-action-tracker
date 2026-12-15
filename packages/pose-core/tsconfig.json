@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "include": ["src"],
-  "exclude": ["src/io.ts", "src/ptrk.ts", "src/recipe.ts", "src/*.io.test.ts"]
+  "exclude": ["src/io.ts", "src/ptrk.ts", "src/otrk.ts", "src/recipe.ts", "src/*.io.test.ts"]
 }

@@ -25,7 +25,27 @@ export function reportRows(s: RunSummary, comparison: Comparison): Array<[Messag
   const p = s.probe;
   const tm = s.timings;
   const ratio = p.durationMs > 0 ? tm.totalMs / p.durationMs : 0;
+  const rq = s.racquet;
+  const tennis = s.options.analysisType === "tennis";
+  const racquetRows: Array<[MessageKey, string]> = rq
+    ? [
+        ["report.racquet", `${rq.providerId} · ${rq.delegate}${rq.gpuError ? ` · ${t("report.gpuFallback")}: ${rq.gpuError}` : ""}`],
+        [
+          "report.racquetFrames",
+          `${rq.framesObserved} detected / ${rq.framesSearched} searched / ${s.framesDecoded} frames · ${rq.framesRejected} rejected (${rq.framesSpikes} spikes)`,
+        ],
+        [
+          "report.racquetDetect",
+          `load ${ms(rq.timings.loadMs)} · init ${ms(rq.timings.initMs)} · crop ${ms(rq.timings.cropMs)} · detect ${ms(rq.timings.detectMs)}`,
+        ],
+        ["report.racquetPerFrame", `${rq.timings.detectP50Ms.toFixed(1)} / ${rq.timings.detectP95Ms.toFixed(1)} ms`],
+      ]
+    : [];
   return [
+    [
+      "report.analysisType",
+      tennis ? `${t("records.kind.tennis")} · ${t("settings.hand")}: ${s.options.dominantHand ?? "unknown"}` : t("records.kind.skeleton"),
+    ],
     [
       "report.setting",
       `${s.options.model} · ${s.options.inferenceLongEdge} px → ${s.inferenceSize.width}×${s.inferenceSize.height}`,
@@ -42,6 +62,7 @@ export function reportRows(s: RunSummary, comparison: Comparison): Array<[Messag
       `${s.providerId} · ${s.delegate}${s.gpuError ? ` · ${t("report.gpuFallback")}: ${s.gpuError}` : ""}`,
     ],
     ["report.frames", `${s.framesWithPose} / ${s.framesDecoded}`],
+    ...racquetRows,
     ["report.modelLoad", ms(tm.modelLoadMs)],
     ["report.modelInit", ms(tm.modelInitMs)],
     ["report.read", ms(tm.readMs)],

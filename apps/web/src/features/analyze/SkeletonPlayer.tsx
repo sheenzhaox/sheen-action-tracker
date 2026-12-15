@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CaretLeft, CaretRight, Pause, Play } from "@phosphor-icons/react";
-import type { PtrkTrack } from "@action-tracker/pose-core/io";
+import type { OtrkTrack, PtrkTrack } from "@action-tracker/pose-core/io";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { t } from "@/messages";
+import { makeRacquetDrawer, type RacquetPath } from "./racquet-draw";
 import { frameAt, makeSkeletonDrawer, readSkeletonColors } from "./skeleton-draw";
 
 const SPEEDS = [0.25, 0.5, 1] as const;
@@ -18,13 +19,25 @@ type VideoWithRvfc = HTMLVideoElement & {
  * without it (video not on this device, 08 §5.1) the skeleton plays alone on the stage from its own clock.
  * Remount (change `key`) when switching between the two modes.
  */
-export function SkeletonPlayer({ file, track, notice }: { file: File | null; track: PtrkTrack; notice?: ReactNode }) {
+export function SkeletonPlayer({
+  file,
+  track,
+  racquet,
+  notice,
+}: {
+  file: File | null;
+  track: PtrkTrack;
+  racquet?: OtrkTrack | null;
+  notice?: ReactNode;
+}) {
   const videoRef = useRef<VideoWithRvfc>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(0.5);
   const [frame, setFrame] = useState(0);
   const [visibleJoints, setVisibleJoints] = useState(0);
+  const [racquetPath, setRacquetPath] = useState<RacquetPath>("center");
+  const [racquetSeen, setRacquetSeen] = useState(true);
   // Frame requested by the step buttons while the video seek is still in flight.
   const pending = useRef<number | null>(null);
   // Playback position (ms) in skeleton-only mode.
@@ -43,6 +56,7 @@ export function SkeletonPlayer({ file, track, notice }: { file: File | null; tra
   const startMs = ts[0] ?? 0;
   const endMs = ts[n - 1] ?? 0;
   const draw = useMemo(() => makeSkeletonDrawer(track), [track]);
+  const drawRacquet = useMemo(() => (racquet ? makeRacquetDrawer(racquet, track) : null), [racquet, track]);
   const colors = useMemo(() => readSkeletonColors(), []);
   const currentMs = useCallback(
     () => (file ? (videoRef.current?.currentTime ?? 0) * 1000 : clock.current),
@@ -58,9 +72,12 @@ export function SkeletonPlayer({ file, track, notice }: { file: File | null; tra
       if (pending.current !== null && videoRef.current?.seeking) return;
       const dpr = window.devicePixelRatio || 1;
       setFrame(i);
-      setVisibleJoints(draw(ctx, i, canvas.width / W, canvas.height / H, dpr, colors));
+      const sx = canvas.width / W;
+      const sy = canvas.height / H;
+      setVisibleJoints(draw(ctx, i, sx, sy, dpr, colors));
+      if (drawRacquet) setRacquetSeen(drawRacquet(ctx, i, sx, sy, dpr, colors, racquetPath));
     },
-    [colors, draw, ts, W, H],
+    [colors, draw, drawRacquet, racquetPath, ts, W, H],
   );
 
   useEffect(() => {
@@ -186,6 +203,11 @@ export function SkeletonPlayer({ file, track, notice }: { file: File | null; tra
             {t("player.noPose")}
           </p>
         )}
+        {drawRacquet && racquetPath !== "off" && !racquetSeen && (
+          <p className="absolute top-2 left-2 w-fit rounded-sm bg-black/60 px-2 py-1 text-sm text-white">
+            {t("player.noRacquet")}
+          </p>
+        )}
       </div>
 
       <div className="mt-3 flex items-center justify-between gap-2">
@@ -225,6 +247,22 @@ export function SkeletonPlayer({ file, track, notice }: { file: File | null; tra
         />
       </div>
 
+      {drawRacquet && (
+        <div className="mt-3 flex flex-col gap-1">
+          <span className="text-sm text-muted-foreground">{t("player.racquetPath")}</span>
+          <Segmented
+            label={t("player.racquetPath")}
+            options={[
+              { value: "off", label: t("player.racquetPath.off") },
+              { value: "center", label: t("player.racquetPath.center") },
+              { value: "head", label: t("player.racquetPath.head") },
+            ]}
+            value={racquetPath}
+            onChange={setRacquetPath}
+          />
+        </div>
+      )}
+
       <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
         <li className="inline-flex items-center gap-2">
           <span aria-hidden="true" className="size-3 rounded-full bg-[var(--skel-left)] ring-2 ring-black/75" />
@@ -238,6 +276,18 @@ export function SkeletonPlayer({ file, track, notice }: { file: File | null; tra
           <span aria-hidden="true" className="size-3 rounded-full border-2 border-foreground" />
           {t("legend.low")}
         </li>
+        {drawRacquet && (
+          <>
+            <li className="inline-flex items-center gap-2">
+              <span aria-hidden="true" className="h-1 w-4 rounded-full bg-[var(--racquet)] ring-2 ring-black/75" />
+              {t("legend.racquet")}
+            </li>
+            <li className="inline-flex items-center gap-2">
+              <span aria-hidden="true" className="size-2.5 rotate-45 border-2 border-[var(--racquet)]" />
+              {t("legend.racquetHead")}
+            </li>
+          </>
+        )}
       </ul>
     </section>
   );

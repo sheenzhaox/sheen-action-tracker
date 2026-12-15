@@ -117,13 +117,18 @@ corepack pnpm dev              # 本地开发 http://localhost:5173（SPA + Work
   - **正面拍摄**，支撑腿为左腿，膝屈曲无法从此视角测量。
   - 离线 MediaPipe heavy 232/232 帧检出。
   - 派生素材在 `designs/mockups/assets/`，由 `designs/mockups/tools/extract_pose.py` 重新生成。
+- `videos/chase_swing.mov`（2026-10-30，首个网球素材，Q16）：4K HEVC Main10 SDR（BT.709），29.97 fps，611 帧，20.4 s，116 MB，后方视角，右手持拍。桌面 Chromium 不能解码 HEVC，桌面测试用 ffmpeg 在**系统临时目录**生成 1080p H.264 副本（不要写进 `videos/`）。
+- ffmpeg / ffprobe 在 conda 环境 ai313：`%LOCALAPPDATA%\miniforge3\envs\ai313\Library\bin\`（不在 PATH）。
+- 球拍检测（ADR-017 R1，02 第 14 节）：
+  - 同一 Worker 里创建第二个 MediaPipe 任务会报"ModuleFactory not set"（loader 只在首次 `import()` 时执行）。`pose-mediapipe` 的 `freshFileset` 给 loader URL 加 `?instance=n` 解决，新增 MediaPipe 任务时也要用它。
+  - 解码 flush 时必须继续处理并关闭输出帧，否则帧池耗尽、永远卡住。
 - UI 方案已选 **shadcn C · Mobile focus**（`designs/mockups/mock-ui-shadcn-c.html`，2026-10-29）。
   - 骨架叠加在真实身体上：白骨线，左青右橙关节点（见 MASTER 3.3、08 第 6.4 节）。
   - 原型需用本地 HTTP 打开。
 - 产品优先级（2026-10-29 用户确认）：**Tennis 优先**，首个分析包 `tennis.groundstroke`（Q2）；使用者为本人 + 少量教练试用，公开发布在 v2 或以后（Q3）；实时摄像头模式为未来功能（Q5）；原视频只在本地（Q6）；Q11 云容量暂不处理。
 - Q12（2026-10-30）：网球先做正手 + 反手，发球放 P2；持拍手因人而异，是运动员档案字段 `dominantHand`，大多数人双手反手（`backhandType` 默认 `two_handed`），见 ADR-015。近期没有网球素材，P1 只用 sample1。
 - UI 实现：shadcn/ui + Tailwind v4 + 系统字体 + Phosphor（ADR-014）；token 以 MASTER v0.2 为准。
-- MediaPipe `@mediapipe/tasks-vision` npm 最新版 1.2.0（Apache-2.0）；模型大小 lite 5.5 MB / full 9.0 MB / heavy 29.2 MB。
+- MediaPipe `@mediapipe/tasks-vision` npm 最新版 1.2.0（Apache-2.0）；模型大小 lite 5.5 MB / full 9.0 MB / heavy 29.2 MB；球拍检测用 COCO EfficientDet-Lite0 7.3 MB / Lite2 12.1 MB（float16，Apache-2.0，`tennis racket` 类）。
 - Workers 静态资源单文件上限 25 MiB；Workers AI 无姿态模型（均于 2026-10-29 核对）。
 - 手机浏览器是一等目标平台（ADR-010）：**iPhone Safari 为主平台和验收平台**（iOS 17+，推荐 18.4+ 以获得完整 Wake Lock）；iPhone 上所有浏览器都是 WebKit 内核；桌面次之；Android Chrome 尽力支持；Firefox Android 无 WebCodecs。手机测试需要 HTTPS 安全上下文；开发机是 Windows，调试 iPhone 主要靠应用内诊断面板。
 - 用户 iPhone 实测（2026-10-30，iOS 27.2，iPhone 上的 Chrome，WebKit 内核）：WebCodecs 可解码 HEVC Main10 4K（`isConfigSupported`）、H.264 编解码、WebGPU、WebGL 2、OffscreenCanvas、OPFS（配额 38 GiB）、Wake Lock、rVFC 均可用；未跨源隔离；`deviceMemory` 不可用；`hardwareConcurrency` = 4。**原始 sample1.MOV（HEVC HDR、竖屏）端到端分析与回放正常**；34 s 4K30 H.264：full · 1280 · GPU 每帧推理 P50 53 ms，总耗时 1.64×（推理占 98%）。
