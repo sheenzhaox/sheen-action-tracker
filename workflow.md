@@ -6,8 +6,8 @@
 
 - **阶段**：**P1 本地原型进行中**（2026-10-30 起）。P0 设计 v0.3 + UI/UX v0.2 已定稿；Q1–Q13 全部回应；UI 方案 **C** + shadcn/ui + Tailwind（ADR-014）。
 - **P1 进度**：iPhone 视频导入、姿态推理、骨架回放、性能诊断与本地 Records 已跑通。球拍检测 R1 已纳入基线 `167cf17`，仅有桌面初测，待 iPhone 实测与人工标注验证。
-- **当前分支 `feature/tennis-analysis-engine-v1`**（2026-12-15）：[Tennis Analysis Engine v1](designs/09-tennis-analysis-engine-v1.md) 本地实验版，M1–M4 已接入，M0 已有合成回归和匹配统计；M0 真人标注和 M5 独立验证、iPhone Safari 验收待补。未部署。
-- **云资源**：1 个 Worker `action-tracker`，地址 https://action-tracker.sheenzhaox.workers.dev（2026-10-30 部署，用户授权；当前 Version `3d123c78-9489-457d-b04d-dbc6d8865ddf`；无 D1 / R2 / Access）。代码在公开 GitHub 仓库 [sheenzhaox/sheen-action-tracker](https://github.com/sheenzhaox/sheen-action-tracker)（`main`）
+- **当前分支 `feature/tennis-analysis-engine-v1`**（2026-12-15）：[Tennis Analysis Engine v1](designs/09-tennis-analysis-engine-v1.md) 实验版已推送并部署，M1–M4 已接入，M0 已有合成回归和匹配统计；M0 真人标注和 M5 独立验证、iPhone Safari 验收待补。
+- **云资源**：现有 Worker `action-tracker`，地址 https://action-tracker.sheenzhaox.workers.dev（2026-12-15 部署，用户授权；当前 Version `d8d18209-babd-44eb-88f7-9dde08b8d1a7`；无新增绑定）。线上代码来自 [8265dbc](https://github.com/sheenzhaox/sheen-action-tracker/commit/8265dbcd817dcad128f29c46db12e96d781ae0f8)，未合并至 `main`。
 - **UI 原型**：界面只做英文；组件与框架仍为 shadcn/ui + Tailwind（ADR-014），应用 Records / Import 已实现 [SpaceX-inspired 黑白排版方向](designs/08-ui-ux.md)（ADR-016）；手机仍使用三项底部导航，主题仍跟随系统；回放 C 原型继续作为骨架叠加参考。
 - **设计文档**：[designs/README.md](designs/README.md)
 
@@ -53,9 +53,15 @@
 | Q17 | ~~是否批准 ADR-017？~~ | 本分支是否开始写代码 | ✅ **2026-10-30 批准** |
 | Q18 | ~~R1 只给"球拍中心路径 + 估计拍头点"是否可接受？~~ | R1 / R2 范围 | ✅ **2026-10-30 可接受**；R2 另行确认 |
 | Q19 | 已按计划开始单人正反手分析，新增验收目标仍为建议值 | M5 独立验证 | 精确率与分类准确率 ≥ 90%、可评峰值平均绝对误差 ≤ 50 ms；还没有实测精度 |
-| Q20 | 真实挥拍标签和 iPhone Safari 同机对照待补 | 漏检、误检、速度峰值误差与手机端耗时 | 普通 60 fps、单人、后方/侧方，按场次划分开发集与验证集；原片及帧不外传 |
+| Q20 | 真实挥拍标签和 iPhone Safari 同机对照待补 | 漏检、误检、速度峰值误差与手机端耗时 | 已上线，可在同一原片上对照 Tennis · Off / Lite0。普通 60 fps、单人、后方/侧方，按场次划分开发集与验证集；原片及帧不外传 |
 
 ## 日志
+
+### 2026-12-15 · Tennis Analysis Engine v1 实验版上线
+
+- 提交 `8265dbc` 已推送至 `origin/feature/tennis-analysis-engine-v1`。发布前复跑 99 项测试、全工作区类型检查和生产构建，均通过。Wrangler 严格模式预演确认无绑定，随后部署至现有 `action-tracker`。
+- 生产版本 `d8d18209-babd-44eb-88f7-9dde08b8d1a7` 承接 100% 流量；上一版本 `3d123c78-9489-457d-b04d-dbc6d8865ddf`。`/api/health` 返回 200，线上 11 个文件（含模型与 WASM）的 SHA-256 均与本地构建一致。
+- 375 px 浏览器视口验证 Import → Tennis 可切换球拍检测，持拍手、反手和机位设置可见，无横向溢出。未上传视频；此检查不代替 iPhone 真机及识别准确率验收。
 
 ### 2026-12-15 · Tennis Analysis Engine v1 首个本地实验版
 

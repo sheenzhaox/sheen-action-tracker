@@ -1,6 +1,6 @@
 # 09 · Tennis Analysis Engine v1 实施计划
 
-> 状态：本地实验版，待独立标注及 iPhone Safari 验收 · 更新：2026-12-15 · 分支：`feature/tennis-analysis-engine-v1` · 基线：`167cf17`
+> 状态：实验版已部署（`8265dbc`），待独立标注及 iPhone Safari 验收 · 更新：2026-12-15 · 分支：`feature/tennis-analysis-engine-v1` · 基线：`167cf17`
 
 **交付目标**：在 iPhone 上导入一段网球训练视频，看到正手和反手各有几次，点选任一次挥拍就能回看动作阶段、手腕轨迹和可测指标。关闭球拍检测也能完成这条流程。v1 只测量，不评分、不纠错。
 
