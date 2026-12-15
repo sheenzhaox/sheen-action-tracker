@@ -1,6 +1,6 @@
 # 04 · 数据模型与 API
 
-> 状态：v0.3 草案 · 更新：2026-10-30（athletes 增加 `backhand_type`，`dominant_hand` 允许 `unknown`，ADR-015；第 6 节补 P1 本地存储实现现状）
+> 状态：v0.3 草案 · 更新：2026-12-15（第 6 节补网球报告与恢复校验）
 
 ## 1. 数据分布原则
 
@@ -295,6 +295,8 @@ stateDiagram-v2
 ```
 
 ## 6. 本地存储（浏览器）
+
+**网球分析增量（2026-12-15）**：沿用 `analyses/<analysisId>/` 和现有 IndexedDB store。新 Tennis 记录除 `raw.ptrk.gz` 和可选 `racquet.otrk.gz` 外，还写 `pose.ptrk.gz`（processed）和 `report.json.gz`，最后写 `manifest.json` 再提交索引。`run.tennis` 保存 processed 与报告的 SHA-256。重开报告先校验摘要再限量解压；损坏时提示，骨架仍可回放。恢复无索引目录时检查 recipe、轨迹和报告摘要；旧记录无专项分析时不生成虚假计数，不要求新增文件。详见 [ADR-018](./06-decisions.md)。
 
 | 存储 | 内容 |
 |---|---|

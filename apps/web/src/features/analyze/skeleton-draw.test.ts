@@ -38,4 +38,10 @@ describe("frameAt", () => {
   it("returns -1 for an empty track", () => {
     expect(frameAt(new Float64Array(0), 10)).toBe(-1);
   });
+
+  it("uses the local interval when seeking a resampled peak in variable-rate footage", () => {
+    const uneven = Float64Array.of(0, 10, 20, 180, 200);
+    expect(frameAt(uneven, 10)).toBe(1);
+    expect(frameAt(uneven, 110)).toBe(3);
+  });
 });

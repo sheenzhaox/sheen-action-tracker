@@ -1,0 +1,10 @@
+{
+  "source": "synthetic-60fps-rear",
+  "view": "back",
+  "dominantHand": "right",
+  "backhandType": "two_handed",
+  "swings": [
+    { "label": "forehand", "startMs": 300, "peakMs": 1000, "endMs": 1800 },
+    { "label": "backhand", "startMs": 2300, "peakMs": 3000, "endMs": 3800 }
+  ]
+}

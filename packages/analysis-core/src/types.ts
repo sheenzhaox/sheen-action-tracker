@@ -12,6 +12,8 @@ export type ReasonCode =
   | "no_vertical_reference"
   | "depends_on_interpolation"
   | "insufficient_observation"
+  | "phase_unavailable"
+  | "unvalidated"
   | "needs_side_view"
   | "not_implemented";
 
@@ -28,6 +30,8 @@ export interface AnalysisContext {
   readonly verticalReference?: "camera-level-confirmed" | "manual" | "none";
   /** From timeMap.trusted; false makes every time-dependent metric unavailable. */
   readonly timeTrusted: boolean;
+  /** One entry per original frame, including frames where no search ran. */
+  readonly racquet?: readonly { readonly tMs: number; readonly observed: boolean }[];
 }
 
 export interface CaptureProtocol {
@@ -59,7 +63,7 @@ export interface AnalysisEvent {
   readonly label: "squat" | "forehand" | "backhand" | "serve" | "partial" | "unknown";
   readonly startMs: number;
   readonly endMs: number;
-  /** Squat bottom or wrist-speed peak; never called the ball-contact moment. */
+  /** Squat bottom or wrist-speed peak; with untrusted time, a displacement-based locator only. */
   readonly keyMs: number;
   readonly phases: readonly Phase[];
   readonly confidence: number;
@@ -118,6 +122,8 @@ export interface TimeSeries {
 export interface QualityReport {
   readonly timeTrusted: boolean;
   readonly frameCount: number;
+  readonly hittingSide?: Side;
+  readonly inferred?: boolean;
 }
 
 export interface AnalysisResult {

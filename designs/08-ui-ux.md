@@ -1,6 +1,6 @@
 # 08 · UI / UX 设计
 
-> 状态：v0.2 草案（P1 部分实现）· 更新：2026-10-30（记录 / 导入页面采用 SpaceX-inspired 黑白排版方向，见 ADR-016；第 6.5 节球拍叠加提议，见 ADR-017）
+> 状态：v0.2 草案（P1 部分实现）· 更新：2026-12-15（第 5.6 节：正反手回放与实验报告）
 > 依据：[ui-ux-pro-max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) 技能生成并核对的设计系统 [design-system/action-tracker/MASTER.md](./design-system/action-tracker/MASTER.md)；产品约束来自 [01](./01-architecture.md)、[02](./02-pose-pipeline.md)、[03](./03-analysis-packs.md)、[07](./07-mobile-web.md)。
 > 静态原型：[mockups/ui-mockup.html](./mockups/ui-mockup.html)；shadcn 风格备选 A / B / C：[A](./mockups/mock-ui-shadcn.html)、[B](./mockups/mock-ui-shadcn-b.html)、[C](./mockups/mock-ui-shadcn-c.html)（见第 11.2 节；均可本地直接打开，不需要服务器，未部署）。
 
@@ -125,6 +125,8 @@ flowchart TD
 **图层开关**（更多菜单，或视频右上角的图层按钮）：骨架、关键关节与角度、插补点（默认显示为虚线/空心）、人物框、中线（竖直参考）、球拍（Tennis 且有球拍轨迹时，见第 6.5 节）。
 
 ### 5.6 报告
+
+**Tennis 本地实现（2026-12-15）**：分析前选择持拍手（默认 Unknown）、单双反及机位（默认 Behind，左/右按球员自身）。Import 和 Records 的播放器共用 Groundstrokes 区域；按原始时间轴标记候选，支持上/下一次、点选事件、阶段跳转、持拍腕轨迹和逐项测量状态。原始时间不可信或关键点无法支持速度峰时，用 Replay position 标记定位点。球拍覆盖率低于 50% 时隐藏该窗口的轨迹并解释。运行耗时留在独立的 Run report。以下为完整报告设计，并非全部已上线。
 
 自上而下：
 

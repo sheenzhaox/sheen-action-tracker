@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { experimentalMetric, gateByTime, makeEventId, unavailableMetric, validMetric } from "./metrics.ts";
+import { experimentalMetric, gateByTime, makeEventId, observationFailure, unavailableMetric, validMetric } from "./metrics.ts";
 
 const knee = { key: "squat.knee_flexion_max", unit: "deg", space: "image" } as const;
 const speed = { key: "tennis.wrist_speed_peak", unit: "torso/s", space: "image" } as const;
@@ -24,6 +24,15 @@ describe("metric helpers", () => {
 
   it("image-space angles are not gated by time", () => {
     expect(gateByTime(knee, false, () => validMetric(knee, 72)).status).toBe("valid");
+  });
+
+  it("accepts exact observation limits but never a filled extremum", () => {
+    const limits = { minObservedRatio: 0.8, maxGapMs: 40 };
+    const c = { observedRatio: 0.8, maxGapMs: 40, keyWindowInterpolated: false };
+    expect(observationFailure(c, limits)).toBeUndefined();
+    expect(observationFailure({ ...c, observedRatio: 0.79 }, limits)).toBe("insufficient_observation");
+    expect(observationFailure({ ...c, maxGapMs: 41 }, limits)).toBe("insufficient_observation");
+    expect(observationFailure({ ...c, keyWindowInterpolated: true }, limits)).toBe("depends_on_interpolation");
   });
 });
 

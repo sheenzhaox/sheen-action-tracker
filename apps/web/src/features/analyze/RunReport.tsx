@@ -27,6 +27,15 @@ export function reportRows(s: RunSummary, comparison: Comparison): Array<[Messag
   const ratio = p.durationMs > 0 ? tm.totalMs / p.durationMs : 0;
   const rq = s.racquet;
   const tennis = s.options.analysisType === "tennis";
+  const analysisRows: Array<[MessageKey, string]> = [];
+  if (s.options.view && s.options.backhandType && tennis) {
+    const backhand = s.options.backhandType;
+    analysisRows.push(["settings.view", t(`settings.${s.options.view}`)],
+      ["settings.backhand", t(backhand === "one_handed" ? "settings.oneHanded" :
+        backhand === "two_handed" ? "settings.twoHanded" : "settings.hand.unknown")]);
+  }
+  if (tm.postprocessMs !== undefined) analysisRows.push(["report.postprocess", ms(tm.postprocessMs)]);
+  if (tm.swingsMs !== undefined) analysisRows.push(["report.swings", ms(tm.swingsMs)]);
   const racquetRows: Array<[MessageKey, string]> = rq
     ? [
         ["report.racquet", `${rq.providerId} · ${rq.delegate}${rq.gpuError ? ` · ${t("report.gpuFallback")}: ${rq.gpuError}` : ""}`],
@@ -62,6 +71,7 @@ export function reportRows(s: RunSummary, comparison: Comparison): Array<[Messag
       `${s.providerId} · ${s.delegate}${s.gpuError ? ` · ${t("report.gpuFallback")}: ${s.gpuError}` : ""}`,
     ],
     ["report.frames", `${s.framesWithPose} / ${s.framesDecoded}`],
+    ...analysisRows,
     ...racquetRows,
     ["report.modelLoad", ms(tm.modelLoadMs)],
     ["report.modelInit", ms(tm.modelInitMs)],

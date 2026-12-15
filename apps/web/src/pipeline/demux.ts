@@ -1,6 +1,6 @@
 import { DataStream, Endianness, MP4BoxBuffer, createFile, type ISOFile, type Sample, type Track } from "mp4box";
 import type { ProbeInfo } from "./protocol.ts";
-import { hdrFromColr, orientationFromMatrix, timeModel, type EditEntry } from "./frame-math.ts";
+import { hdrFromColr, leadingDelayUs, orientationFromMatrix, startsWithIdr, timeModel, type EditEntry } from "./frame-math.ts";
 
 const CHUNK_BYTES = 4 * 1024 * 1024;
 
@@ -14,7 +14,7 @@ export class PipelineError extends Error {
 }
 
 interface SampleEntryLike {
-  avcC?: { write(s: DataStream): void };
+  avcC?: { write(s: DataStream): void; lengthSizeMinusOne: number };
   hvcC?: { write(s: DataStream): void };
   vpcC?: { write(s: DataStream): void };
   av1C?: { write(s: DataStream): void };
@@ -53,9 +53,12 @@ export interface DemuxHandlers {
 
 /** Streams the file through mp4box, honouring its requested read positions (moov may be at the end). */
 export async function demux(file: File, h: DemuxHandlers): Promise<void> {
-  const mp4 = createFile();
+  // Phone exports can carry QuickTime metadata (e.g. ©enc) inside an MP4 container.
+  // Allow non-ASCII box names; mp4box still checks the box lengths and reports malformed data.
+  const mp4 = createFile(false, undefined, { allowInvalidBoxTypes: true });
   let video: DemuxedVideo | undefined;
   let trackId = -1;
+  let avcLengthBytes = 0;
   let pending: EncodedVideoChunk[] = [];
   let readyPromise: Promise<void> | undefined;
   let parseError: string | undefined;
@@ -70,10 +73,13 @@ export async function demux(file: File, h: DemuxHandlers): Promise<void> {
       return;
     }
     const entry = sampleEntry(mp4, track);
+    if (entry?.avcC) avcLengthBytes = entry.avcC.lengthSizeMinusOne + 1;
     const { orientation, rotation } = orientationFromMatrix(track.matrix);
     const durationS = track.samples_duration / track.timescale || track.duration / track.timescale;
     const fps = durationS > 0 ? track.nb_samples / durationS : 0;
-    const time = timeModel(fps, track.edits as EditEntry[] | undefined);
+    const edits = track.edits as EditEntry[] | undefined;
+    const time = timeModel(fps, edits);
+    const delayUs = leadingDelayUs(edits, info.timescale);
     const w = track.video?.width ?? track.track_width;
     const hgt = track.video?.height ?? track.track_height;
     const swap = rotation === 90 || rotation === 270;
@@ -88,7 +94,7 @@ export async function demux(file: File, h: DemuxHandlers): Promise<void> {
         displayHeight: swap ? w : hgt,
         rotation,
         orientation,
-        durationMs: durationS * 1000,
+        durationMs: durationS * 1000 + delayUs / 1000,
         fps,
         frameCount: track.nb_samples,
         hdr: hdrFromColr(transfer),
@@ -101,7 +107,7 @@ export async function demux(file: File, h: DemuxHandlers): Promise<void> {
         codedHeight: hgt,
         ...(description && { description }),
       },
-      offsetUs: (time.offset * 1e6) / track.timescale,
+      offsetUs: (time.offset * 1e6) / track.timescale - delayUs,
     };
     trackId = track.id;
     mp4.setExtractionOptions(track.id, undefined, { nbSamples: 30 });
@@ -113,7 +119,7 @@ export async function demux(file: File, h: DemuxHandlers): Promise<void> {
       if (!s.data || !video) continue;
       pending.push(
         new EncodedVideoChunk({
-          type: s.is_sync ? "key" : "delta",
+          type: s.is_sync || (s.number === 0 && startsWithIdr(s.data, avcLengthBytes)) ? "key" : "delta",
           timestamp: Math.round((s.cts * 1e6) / s.timescale - video.offsetUs),
           duration: Math.round((s.duration * 1e6) / s.timescale),
           data: s.data,

@@ -1,6 +1,6 @@
 # Action Tracker 设计文档
 
-> 状态：**v0.3 设计 + P1 本地脚手架（未部署）** · 更新：2026-10-30（Q12 已确认；MASTER v0.3 采用 SpaceX-inspired 黑白排版方向；ADR-014 shadcn/ui + Tailwind，ADR-015 持拍手与反手类型属于运动员档案，ADR-016 UI 视觉方向；ADR-017 球拍检测 R1 已实现）
+> 状态：**v0.3 设计 + P1 本地原型** · 更新：2026-12-15（球拍检测 R1 和 Tennis Analysis Engine v1 实验版已接入；待独立标注与 iPhone 验收）
 
 Action Tracker 是一个网页应用：把运动视频转换为人体骨架数据，再按运动项目（网球、健身）进行动作测量，输出次数、阶段、关节角度、节奏，以及每个指标是否可信。**v1 只做测量，不做动作纠错。**
 
@@ -16,6 +16,7 @@ Action Tracker 是一个网页应用：把运动视频转换为人体骨架数�
 | 06 | [架构决策记录 (ADR)](./06-decisions.md) | 关键决策、备选方案与取舍 |
 | 07 | [移动端浏览器方案](./07-mobile-web.md) | 手机浏览器可行性、API 支持基线、手机特有风险、移动端 spike |
 | 08 | [UI/UX 设计](./08-ui-ux.md) | 信息架构、主流程、各页面规格、骨架与关键关节显示、状态文案、iPhone 细节、可访问性 |
+| 09 | [Tennis Analysis Engine v1 实施计划](./09-tennis-analysis-engine-v1.md) | 正反手检测、阶段与指标、回放集成、独立验证和 iPhone 验收 |
 | — | [设计系统 MASTER](./design-system/action-tracker/MASTER.md) | 颜色 token（含对比度）、字体、间距、骨架叠加样式、组件规格、反模式、交付检查清单 |
 | — | [UI 静态原型](./mockups/ui-mockup.html) | 5 个 iPhone 竖屏页面，深/浅主题；浏览器直接打开（早期中文版） |
 | — | [shadcn 备选 A · Workbench](./mockups/mock-ui-shadcn.html) | 英文；紧凑工作台，回放 + 检查器双栏（nova） |

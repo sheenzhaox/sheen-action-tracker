@@ -62,8 +62,21 @@ export function trailSegments(
   return segs;
 }
 
-export function makeRacquetDrawer(racquet: OtrkTrack, pose: PtrkTrack) {
+export function makeRacquetDrawer(
+  racquet: OtrkTrack,
+  pose: PtrkTrack,
+  hidden: readonly { startMs: number; endMs: number }[] = [],
+) {
   const frames = racquetFrames(racquet, pose);
+  const suppressed = new Set<number>();
+  if (hidden.length) {
+    racquet.timestamps.forEach((t, i) => {
+      if (hidden.some(window => t >= window.startMs && t <= window.endMs)) {
+        suppressed.add(i);
+        frames[i] = null;
+      }
+    });
+  }
   /** Draws onto an already-painted overlay; returns whether frame i has an observed racquet. */
   return (
     ctx: CanvasRenderingContext2D,
@@ -74,6 +87,7 @@ export function makeRacquetDrawer(racquet: OtrkTrack, pose: PtrkTrack) {
     colors: { racquet: string; halo: string },
     path: RacquetPath,
   ): boolean => {
+    if (suppressed.has(i)) return false;
     const cur = frames[i] ?? null;
     if (path === "off" || i < 0 || i >= frames.length) return cur !== null;
     const px = (p: Point2) => ({ x: p.x * sx, y: p.y * sy });

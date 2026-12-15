@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import type { AnalysisResult } from "@action-tracker/analysis-core";
 import type { OtrkTrack, PtrkTrack } from "@action-tracker/pose-core/io";
 import { ArrowLeft, CheckCircle, FilmStrip, Trash, Warning } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { t } from "@/messages";
 import { hashFile } from "@/pipeline/hash";
-import { deleteAnalysis, loadRacquetTrack, loadTrack, videoKey, type AnalysisRecord } from "@/storage/analyses";
+import { deleteAnalysis, loadRacquetTrack, loadTennisReport, loadTrack, videoKey, type AnalysisRecord } from "@/storage/analyses";
 import { RunReport } from "@/features/analyze/RunReport";
 import { SkeletonPlayer } from "@/features/analyze/SkeletonPlayer";
 import { compareWithReference, type Comparison } from "@/features/analyze/usePipeline";
@@ -27,6 +28,7 @@ export function RecordDetail({
 }) {
   const [track, setTrack] = useState<PtrkTrack | null | "error">(null);
   const [racquet, setRacquet] = useState<OtrkTrack | null>(null);
+  const [report, setReport] = useState<AnalysisResult | "error">();
   const [comparison, setComparison] = useState<Comparison>({ status: "pending" });
   const [video, setVideo] = useState<VideoState>({ status: "none" });
   const [confirming, setConfirming] = useState(false);
@@ -49,6 +51,11 @@ export function RecordDetail({
         setTrack(tr ?? "error");
         if (tr && record.summary) void compareWithReference(record.summary, tr).then((c) => live && setComparison(c));
         if (tr && record.kind === "tennis") void loadRacquetTrack(record.id, tr).then((r) => live && setRacquet(r));
+        if (tr && record.summary?.tennis) {
+          void loadTennisReport(record.id, record.summary.tennis)
+            .then((r) => live && setReport(r))
+            .catch(() => live && setReport("error"));
+        }
       })
       .catch(() => live && setTrack("error"));
     return () => {
@@ -151,8 +158,10 @@ export function RecordDetail({
           {t("detail.loadFailed")}
         </p>
       )}
+      {report === "error" && <p role="alert" className="text-warning">{t("tennis.damaged")}</p>}
       {track && track !== "error" && (
-        <SkeletonPlayer key={file ? "video" : "skeleton"} file={file} track={track} racquet={racquet} notice={notice} />
+        <SkeletonPlayer key={file ? "video" : "skeleton"} file={file} track={track} racquet={racquet} notice={notice}
+          report={report === "error" ? undefined : report} />
       )}
       {!missing &&
         (record.summary ? (

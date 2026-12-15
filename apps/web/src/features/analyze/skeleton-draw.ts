@@ -1,5 +1,5 @@
-import { BODY_BONES, BODY_JOINTS } from "@action-tracker/pose-core";
-import { KP_STATE, PTRK_MISSING, type PtrkTrack } from "@action-tracker/pose-core/io";
+import { BODY_BONES, BODY_JOINTS, type Side } from "@action-tracker/pose-core";
+import { FRAME_FLAG, KP_STATE, PTRK_MISSING, type PtrkTrack } from "@action-tracker/pose-core/io";
 
 /** Display-only gate: below this the joint is drawn hollow and its bones dashed (MASTER §3.3). */
 export const LOW_VISIBILITY = 0.5;
@@ -67,9 +67,10 @@ function torsoLength(pts: Map<string, Pt>, dpr: number): number | null {
   return ((Math.max(...ys) - Math.min(...ys)) * 0.3) / dpr;
 }
 
-export function makeSkeletonDrawer(track: PtrkTrack) {
+export function makeSkeletonDrawer(track: PtrkTrack, hand?: Side) {
   const k = track.header.keypoints.length;
   const index = new Map(track.header.keypoints.map((name, j) => [name, j]));
+  const wrist = hand && index.get(`${hand}_wrist`);
   const bones = BODY_BONES.map(([a, b]) => [index.get(a), index.get(b)] as const).filter(
     (p): p is readonly [number, number] => p[0] !== undefined && p[1] !== undefined,
   );
@@ -106,6 +107,24 @@ export function makeSkeletonDrawer(track: PtrkTrack) {
       }
     }
     const size = overlaySizes(skeletonScale(torsoLength(named, dpr)), dpr);
+
+    if (hand && wrist !== undefined) {
+      ctx.beginPath();
+      const ts = track.timestamps;
+      for (let j = i; j >= 0 && ts[i]! - ts[j]! <= 600; j--) {
+        const p = point(j, wrist, sx, sy);
+        if (!p || p.low || (track.flags[j]! & FRAME_FLAG.multiPerson)) break;
+        if (j === i) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+        if (track.flags[j]! & FRAME_FLAG.segmentBoundary || ts[j]! - ts[j - 1]! > 100) break;
+      }
+      ctx.strokeStyle = colors.halo;
+      ctx.lineWidth = size.boneHalo;
+      ctx.stroke();
+      ctx.strokeStyle = colors[hand];
+      ctx.lineWidth = size.bone;
+      ctx.stroke();
+    }
 
     for (const pass of ["halo", "bone"] as const) {
       for (const [a, b] of bones) {
@@ -147,19 +166,16 @@ export function makeSkeletonDrawer(track: PtrkTrack) {
   };
 }
 
-/** Index of the frame shown at `timeMs` (last frame starting at or before it, with half-frame tolerance). */
+/** Nearest source frame, even when observations are irregular or the event is on a finer grid. */
 export function frameAt(timestamps: Float64Array, timeMs: number): number {
   const n = timestamps.length;
   if (n === 0) return -1;
-  const half = n > 1 ? ((timestamps[n - 1] as number) - (timestamps[0] as number)) / (n - 1) / 2 : 0;
-  const target = timeMs + half;
   let lo = 0;
   let hi = n - 1;
-  if (target < (timestamps[0] as number)) return 0;
   while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if ((timestamps[mid] as number) <= target) lo = mid;
-    else hi = mid - 1;
+    const mid = (lo + hi) >> 1;
+    if (timestamps[mid]! < timeMs) lo = mid + 1;
+    else hi = mid;
   }
-  return lo;
+  return lo > 0 && timeMs - timestamps[lo - 1]! < timestamps[lo]! - timeMs ? lo - 1 : lo;
 }

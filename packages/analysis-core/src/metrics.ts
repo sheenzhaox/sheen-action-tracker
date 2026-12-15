@@ -2,12 +2,14 @@ import type {
   AnalysisEvent,
   MeasuredMetric,
   MeasurementSpace,
+  MetricCoverage,
   MetricUnit,
+  PackRequirements,
   ReasonCode,
   UnavailableMetric,
 } from "./types.ts";
 
-type MetricInit = {
+export type MetricInit = {
   key: string;
   unit: MetricUnit;
   space: MeasurementSpace;
@@ -45,6 +47,16 @@ export function gateByTime(
 ): MeasuredMetric | UnavailableMetric {
   const timeDependent = init.space === "time" || init.unit.includes("/s");
   return timeDependent && !timeTrusted ? unavailableMetric(init, "time_untrusted") : compute();
+}
+
+export function observationFailure(
+  coverage: MetricCoverage,
+  limits: PackRequirements["observation"],
+): ReasonCode | undefined {
+  if (coverage.keyWindowInterpolated) return "depends_on_interpolation";
+  if (coverage.observedRatio < limits.minObservedRatio || coverage.maxGapMs > limits.maxGapMs + 1e-6) {
+    return "insufficient_observation";
+  }
 }
 
 function measured(init: MetricInit, value: number, status: MeasuredMetric["status"]): MeasuredMetric {

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CaretLeft, CaretRight, Pause, Play } from "@phosphor-icons/react";
 import type { OtrkTrack, PtrkTrack } from "@action-tracker/pose-core/io";
+import type { AnalysisResult } from "@action-tracker/analysis-core";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { t } from "@/messages";
 import { makeRacquetDrawer, type RacquetPath } from "./racquet-draw";
 import { frameAt, makeSkeletonDrawer, readSkeletonColors } from "./skeleton-draw";
+import { suppressPath, TennisReport } from "./TennisReport";
 
 const SPEEDS = [0.25, 0.5, 1] as const;
 
@@ -23,11 +25,13 @@ export function SkeletonPlayer({
   file,
   track,
   racquet,
+  report,
   notice,
 }: {
   file: File | null;
   track: PtrkTrack;
   racquet?: OtrkTrack | null;
+  report?: AnalysisResult;
   notice?: ReactNode;
 }) {
   const videoRef = useRef<VideoWithRvfc>(null);
@@ -55,8 +59,14 @@ export function SkeletonPlayer({
   const n = ts.length;
   const startMs = ts[0] ?? 0;
   const endMs = ts[n - 1] ?? 0;
-  const draw = useMemo(() => makeSkeletonDrawer(track), [track]);
-  const drawRacquet = useMemo(() => (racquet ? makeRacquetDrawer(racquet, track) : null), [racquet, track]);
+  const hand = report?.quality.hittingSide;
+  const draw = useMemo(() => makeSkeletonDrawer(track, hand), [track, hand]);
+  const active = report?.events.find(e => frameAt(ts, e.startMs) <= frame && frameAt(ts, e.endMs) >= frame);
+  const drawRacquet = useMemo(() => {
+    if (!racquet) return null;
+    const hidden = report?.events.filter(e => suppressPath(report, e)) ?? [];
+    return makeRacquetDrawer(racquet, track, hidden);
+  }, [racquet, track, report]);
   const colors = useMemo(() => readSkeletonColors(), []);
   const currentMs = useCallback(
     () => (file ? (videoRef.current?.currentTime ?? 0) * 1000 : clock.current),
@@ -169,7 +179,9 @@ export function SkeletonPlayer({
     v.pause();
     pending.current = clamped;
     // Land just inside the frame so the decoder shows it, not its predecessor.
-    v.currentTime = ((ts[clamped] as number) + 1) / 1000;
+    const start = ts[clamped]!;
+    const inset = Math.min(1, ((ts[clamped + 1] ?? start + 2) - start) / 2);
+    v.currentTime = (start + inset) / 1000;
     setFrame(clamped);
   };
   const step = (delta: number) => seekFrame((pending.current ?? frame) + delta);
@@ -203,7 +215,7 @@ export function SkeletonPlayer({
             {t("player.noPose")}
           </p>
         )}
-        {drawRacquet && racquetPath !== "off" && !racquetSeen && (
+        {drawRacquet && racquetPath !== "off" && !racquetSeen && !(report && active && suppressPath(report, active)) && (
           <p className="absolute top-2 left-2 w-fit rounded-sm bg-black/60 px-2 py-1 text-sm text-white">
             {t("player.noRacquet")}
           </p>
@@ -234,6 +246,14 @@ export function SkeletonPlayer({
           className="h-11 w-full accent-[var(--primary)]"
         />
       </label>
+      {report && report.events.length > 0 && (
+        <div className="relative mx-2 h-4 text-primary-text" aria-hidden="true">
+          {report.events.map(e => (
+            <span key={e.id} className="absolute -translate-x-1/2 text-xs"
+              style={{ left: `${100 * frameAt(ts, e.keyMs) / Math.max(1, n - 1)}%` }}>▲</span>
+          ))}
+        </div>
+      )}
       <p className="text-sm tabular-nums text-muted-foreground">
         {t("player.frame")} {frame + 1} / {n} · {((ts[frame] ?? 0) / 1000).toFixed(2)} s
       </p>
@@ -246,6 +266,8 @@ export function SkeletonPlayer({
           onChange={setSpeed}
         />
       </div>
+
+      {report && <TennisReport report={report} active={active} frame={frame} timestamps={ts} seek={seekFrame} />}
 
       {drawRacquet && (
         <div className="mt-3 flex flex-col gap-1">
@@ -264,6 +286,7 @@ export function SkeletonPlayer({
       )}
 
       <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+        {hand && <li>{t("tennis.wrist")} · {t(`settings.hand.${hand}`)}</li>}
         <li className="inline-flex items-center gap-2">
           <span aria-hidden="true" className="size-3 rounded-full bg-[var(--skel-left)] ring-2 ring-black/75" />
           {t("legend.left")}

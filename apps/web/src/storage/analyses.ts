@@ -1,12 +1,16 @@
 import {
   FRAME_FLAG,
+  gunzipBytes,
   otrkMatchesPtrk,
   readOtrkFile,
   readPtrkFile,
+  recipeHash,
+  sha256Hex,
   type OtrkTrack,
   type PtrkHeader,
   type PtrkTrack,
 } from "@action-tracker/pose-core/io";
+import type { AnalysisResult } from "@action-tracker/analysis-core";
 import type { RunSummary } from "../pipeline/protocol.ts";
 import { STORE, openDb, request, transactionDone } from "./idb.ts";
 
@@ -59,6 +63,8 @@ export type NewAnalysis = Omit<AnalysisRecord, "recordingId">;
 export type NewRecording = Omit<RecordingRecord, "id">;
 
 export const PTRK_FILE = "raw.ptrk.gz";
+export const PROCESSED_FILE = "pose.ptrk.gz";
+export const REPORT_FILE = "report.json.gz";
 export const RACQUET_FILE = "racquet.otrk.gz";
 export const MANIFEST_FILE = "manifest.json";
 export const lockName = (analysisId: string) => `action-tracker:analysis:${analysisId}`;
@@ -213,6 +219,16 @@ export async function loadTrack(id: string): Promise<PtrkTrack | null> {
   return bytes ? readPtrkFile(bytes) : null;
 }
 
+export async function loadTennisReport(id: string, files: NonNullable<RunSummary["tennis"]>): Promise<AnalysisResult> {
+  const bytes = await readAnalysisFile(id, REPORT_FILE);
+  if (!bytes || await sha256Hex(bytes) !== files.reportSha256) throw new Error("Missing or damaged tennis report");
+  const json = await gunzipBytes(bytes, 8 * 1024 * 1024);
+  const report: AnalysisResult = JSON.parse(new TextDecoder().decode(json));
+  if (report?.packId !== "tennis.groundstroke" || !Array.isArray(report.events) || !Array.isArray(report.metrics)
+    || typeof report.quality?.timeTrusted !== "boolean") throw new Error("Invalid tennis report");
+  return report;
+}
+
 /** Optional racquet track; null when absent, invalid, or not belonging to `pose` (02 §14.4). */
 export async function loadRacquetTrack(id: string, pose: PtrkTrack): Promise<OtrkTrack | null> {
   const bytes = await readAnalysisFile(id, RACQUET_FILE);
@@ -249,6 +265,11 @@ interface StoredManifest {
   analysisId?: string;
   createdAt?: string;
   recipeHash?: string;
+  recipe?: {
+    analysis?: unknown;
+    input?: { rawPtrkSha256?: string; processedPtrkSha256?: string };
+    racquet?: { otrkSha256?: string };
+  };
   source?: { fileName?: string };
   run?: RunSummary;
 }
@@ -261,6 +282,19 @@ async function recover(id: string): Promise<{ analysis: NewAnalysis; recording: 
     const m = JSON.parse(new TextDecoder().decode(mBytes)) as StoredManifest;
     if (m.schema !== "manifest/1" || m.analysisId !== id || !m.createdAt || !m.recipeHash) return null;
     const track = await readPtrkFile(pBytes);
+    if (m.recipe?.analysis || m.run?.tennis) {
+      const files = m.run?.tennis;
+      if (!files || !m.recipe?.analysis || m.run?.recipeHash !== m.recipeHash || await recipeHash(m.recipe) !== m.recipeHash
+        || await sha256Hex(pBytes) !== m.recipe.input?.rawPtrkSha256
+        || files.processedSha256 !== m.recipe.input.processedPtrkSha256) return null;
+      const processed = await readAnalysisFile(id, PROCESSED_FILE);
+      if (!processed || await sha256Hex(processed) !== files.processedSha256) return null;
+      if (m.recipe.racquet) {
+        const racquet = await readAnalysisFile(id, RACQUET_FILE);
+        if (!racquet || await sha256Hex(racquet) !== m.recipe.racquet.otrkSha256) return null;
+      }
+      await loadTennisReport(id, files);
+    }
     return recordsFromTrack({
       id,
       header: track.header,

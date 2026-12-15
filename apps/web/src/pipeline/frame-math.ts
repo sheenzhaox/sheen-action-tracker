@@ -49,6 +49,30 @@ export interface EditEntry {
   media_rate_fraction: number;
 }
 
+/** Empty leading edits delay video presentation on the movie clock, not the track clock. */
+export function leadingDelayUs(edits: readonly EditEntry[] | undefined, movieTimescale: number) {
+  let delay = 0;
+  for (const edit of edits ?? []) {
+    if (edit.media_time !== -1) break;
+    delay += edit.segment_duration;
+  }
+  return delay ? delay * 1e6 / movieTimescale : 0;
+}
+
+/** Some MP4 exports omit the first IDR from stss. Verify the AVC slice, never just assume a keyframe. */
+export function startsWithIdr(data: Uint8Array, lengthBytes: number): boolean {
+  if (![1, 2, 4].includes(lengthBytes)) return false;
+  for (let offset = 0; offset + lengthBytes < data.length;) {
+    let size = 0;
+    for (let j = 0; j < lengthBytes; j++) size = size * 256 + data[offset++]!;
+    if (!size || offset + size > data.length) return false;
+    const type = data[offset]! & 31;
+    if (type >= 1 && type <= 5) return type === 5;
+    offset += size;
+  }
+  return false;
+}
+
 /**
  * Time-map trust (02 §3): slow motion (≥ 100 fps) or edit lists that change rate make real
  * time unknown. Returns the media-time offset of the first non-empty edit (track timescale).

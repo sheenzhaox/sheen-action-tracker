@@ -1,4 +1,5 @@
 import type { OtrkTrack, PtrkTrack } from "@action-tracker/pose-core/io";
+import type { AnalysisResult, AthleteSnapshot, CameraView } from "@action-tracker/analysis-core";
 
 export type ModelVariant = "full" | "lite";
 export type RacquetModelVariant = "lite0" | "lite2";
@@ -13,6 +14,8 @@ export interface PipelineOptions {
   analysisType?: AnalysisType;
   /** Per-analysis snapshot until athlete profiles exist (ADR-015). */
   dominantHand?: DominantHand;
+  backhandType?: AthleteSnapshot["backhandType"];
+  view?: Exclude<CameraView, "front">;
   /** Tennis only; null = racquet detection off. */
   racquet?: RacquetModelVariant | null;
 }
@@ -35,7 +38,7 @@ export interface ProbeInfo {
   timeNote?: string;
 }
 
-export type Stage = "loadModel" | "probe" | "analyze" | "save";
+export type Stage = "loadModel" | "probe" | "analyze" | "postprocess" | "swings" | "save";
 
 export interface Timings {
   modelLoadMs: number;
@@ -46,6 +49,8 @@ export interface Timings {
   inferMs: number;
   inferP50Ms: number;
   inferP95Ms: number;
+  postprocessMs?: number;
+  swingsMs?: number;
   encodeMs: number;
   saveMs: number;
   totalMs: number;
@@ -86,6 +91,7 @@ export interface RunSummary {
   opfsPath: string;
   timings: Timings;
   racquet?: RacquetSummary;
+  tennis?: { processedSha256: string; reportSha256: string };
 }
 
 export type ErrorCode =
@@ -93,17 +99,20 @@ export type ErrorCode =
   | "codecUnsupported"
   | "decodeFailed"
   | "modelLoadFailed"
+  | "analysisFailed"
+  | "saveFailed"
   | "cancelled"
   | "unknown";
 
 export type ToWorker =
   | { type: "start"; file: File; options: PipelineOptions }
   | { type: "videoHash"; sha256: string }
+  | { type: "pause" | "resume" }
   | { type: "cancel" };
 
 export type FromWorker =
   | { type: "stage"; stage: Stage }
   | { type: "probe"; probe: ProbeInfo }
   | { type: "progress"; done: number; total: number }
-  | { type: "done"; summary: RunSummary; track: PtrkTrack; racquet?: OtrkTrack }
+  | { type: "done"; summary: RunSummary; track: PtrkTrack; racquet?: OtrkTrack; report?: AnalysisResult }
   | { type: "error"; code: ErrorCode; detail: string };

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { AnalysisResult } from "@action-tracker/analysis-core";
 import type { OtrkTrack, PtrkTrack } from "@action-tracker/pose-core/io";
 import type { ErrorCode, FromWorker, PipelineOptions, ProbeInfo, RunSummary, Stage, ToWorker } from "@/pipeline/protocol";
 import { REFERENCE_SETTING } from "@/pipeline/assets";
@@ -15,7 +16,7 @@ export type Comparison =
 export type PipelineState =
   | { status: "idle" }
   | { status: "running"; stage: Stage; probe?: ProbeInfo; done: number; total: number }
-  | { status: "done"; summary: RunSummary; track: PtrkTrack; racquet?: OtrkTrack; file: File; comparison: Comparison }
+  | { status: "done"; summary: RunSummary; track: PtrkTrack; racquet?: OtrkTrack; report?: AnalysisResult; file: File; comparison: Comparison }
   | { status: "error"; code: ErrorCode; detail: string };
 
 export const DEFAULT_OPTIONS: PipelineOptions = {
@@ -23,7 +24,9 @@ export const DEFAULT_OPTIONS: PipelineOptions = {
   delegate: "GPU",
   inferenceLongEdge: REFERENCE_SETTING.inferenceLongEdge,
   analysisType: "skeleton",
-  dominantHand: "right",
+  dominantHand: "unknown",
+  backhandType: "two_handed",
+  view: "back",
   racquet: "lite0",
 };
 
@@ -41,6 +44,7 @@ type WakeLockSentinelLike = { release(): Promise<void> };
 
 export function usePipeline() {
   const [state, setState] = useState<PipelineState>({ status: "idle" });
+  const [paused, setPaused] = useState(false);
   const workers = useRef<Worker[]>([]);
   const pipeline = useRef<Worker | null>(null);
   const wakeLock = useRef<WakeLockSentinelLike | null>(null);
@@ -58,9 +62,20 @@ export function usePipeline() {
 
   useEffect(() => stop, [stop]);
 
+  useEffect(() => {
+    if (state.status !== "running") return;
+    const syncPause = () => pipeline.current?.postMessage({
+      type: paused || document.hidden ? "pause" : "resume",
+    } satisfies ToWorker);
+    syncPause();
+    document.addEventListener("visibilitychange", syncPause);
+    return () => document.removeEventListener("visibilitychange", syncPause);
+  }, [state.status, paused]);
+
   const start = useCallback(
     (file: File, options: PipelineOptions = DEFAULT_OPTIONS) => {
       stop();
+      setPaused(false);
       setState({ status: "running", stage: "loadModel", done: 0, total: 0 });
       const wl = (navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<WakeLockSentinelLike> } })
         .wakeLock;
@@ -97,6 +112,7 @@ export function usePipeline() {
                 status: "done",
                 summary: msg.summary,
                 track: msg.track,
+                report: msg.report,
                 ...(msg.racquet && { racquet: msg.racquet }),
                 file,
                 comparison: { status: "pending" },
@@ -128,5 +144,5 @@ export function usePipeline() {
     setState({ status: "idle" });
   }, [stop]);
 
-  return { state, start, cancel, reset };
+  return { state, start, cancel, reset, paused, setPaused };
 }

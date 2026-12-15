@@ -19,7 +19,10 @@ import {
   FRAME_FLAG,
   KP_STATE,
   MEDIAPIPE_POSE_33,
+  POSTPROCESS_CONFIG,
   PTRK_MISSING,
+  gzipBytes,
+  postprocessPose,
   quantMm,
   quantPx,
   quantUnit,
@@ -35,6 +38,7 @@ import { MODELS, RACQUET_MODELS, WASM_BASE } from "./assets.ts";
 import { PipelineError, demux, type DemuxedVideo } from "./demux.ts";
 import { inferenceScale, nextDetectTimestamp, percentile, uprightTransform } from "./frame-math.ts";
 import { writeOpfsFile } from "./opfs.ts";
+import { analyzeTennis, tennisRecipe } from "./tennis.ts";
 import type {
   DominantHand,
   ErrorCode,
@@ -47,8 +51,10 @@ import type {
 } from "./protocol.ts";
 import {
   MANIFEST_FILE,
+  PROCESSED_FILE,
   PTRK_FILE,
   RACQUET_FILE,
+  REPORT_FILE,
   commitAnalysis,
   lockName,
   recordsFromTrack,
@@ -58,6 +64,17 @@ import {
 const post = (msg: FromWorker, transfer: Transferable[] = []) => self.postMessage(msg, transfer);
 
 let cancelled = false;
+let paused = false;
+let resume: (() => void) | undefined;
+let pauseStarted = 0;
+let pausedMs = 0;
+
+async function checkpoint() {
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  while (paused && !cancelled) await new Promise<void>((resolve) => { resume = resolve; });
+  if (cancelled) throw new PipelineError("cancelled", "cancelled");
+}
+
 let resolveHash: ((sha: string) => void) | undefined;
 const videoHash = new Promise<string>((resolve) => {
   resolveHash = resolve;
@@ -71,7 +88,16 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     const work = () => run(analysisId, msg.file, msg.options);
     void (navigator.locks ? navigator.locks.request(lockName(analysisId), work) : work());
   } else if (msg.type === "videoHash") resolveHash?.(msg.sha256);
-  else if (msg.type === "cancel") cancelled = true;
+  else if (msg.type === "pause" && !paused) {
+    paused = true;
+    pauseStarted = performance.now();
+  } else if (msg.type === "resume" || msg.type === "cancel") {
+    if (msg.type === "cancel") cancelled = true;
+    if (paused) pausedMs += performance.now() - pauseStarted;
+    paused = false;
+    resume?.();
+    resume = undefined;
+  }
 };
 
 interface FrameRacquet {
@@ -135,6 +161,7 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
   const hand: DominantHand = options.dominantHand ?? "unknown";
   const rt = { loadMs: 0, initMs: 0, cropMs: 0, detectMs: 0 };
   let racquetGpuError: string | undefined;
+  let failure: ErrorCode = "unknown";
   try {
     post({ type: "stage", stage: "loadModel" });
     // Absolute URL: Vite dev rewrites relative dynamic imports (adds ?import), which breaks /public files.
@@ -305,8 +332,7 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
         if (queue.length) stalledSince = performance.now();
         while (queue.length) processFrame(queue.shift()!);
       }
-      // Yield so control messages (cancel) are delivered between batches.
-      await new Promise((r) => setTimeout(r, 0));
+      await checkpoint();
     };
 
     await demux(file, {
@@ -364,8 +390,8 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
       if (decodeError) throw new PipelineError("decodeFailed", decodeError);
       if (queue.length) {
         while (queue.length) processFrame(queue.shift()!);
+        await checkpoint();
         stalledSince = performance.now();
-        await new Promise((r) => setTimeout(r, 0));
         continue;
       }
       if (performance.now() - stalledSince > 10_000) throw new PipelineError("decodeFailed", "decoder flush stalled");
@@ -381,21 +407,46 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
     if (results.length === 0) throw new PipelineError("decodeFailed", "decoder produced no frames");
     post({ type: "progress", done: results.length, total: results.length });
 
-    post({ type: "stage", stage: "save" });
-    let te = performance.now();
+    await checkpoint();
     results.sort((a, b) => a.tMs - b.tMs);
     // PTRK requires strictly increasing timestamps; drop exact duplicates the container may produce.
     const unique = results.filter((r, i) => i === 0 || r.tMs > (results[i - 1] as FrameResult).tMs);
     const track = buildRawTrack(unique, video, provider, await videoHash, options);
-    const ptrkGz = await writePtrkFile(track);
-    const rawPtrkSha256 = await sha256Hex(ptrkGz);
     let racquetTrack: OtrkTrack | undefined;
-    let otrkGz: Uint8Array | undefined;
     let spikes = 0;
     if (racquetProvider) {
       ({ track: racquetTrack, spikes } = buildRacquetTrack(unique, track.header, racquetProvider, hand));
-      otrkGz = await writeOtrkFile(racquetTrack);
     }
+    let processed: PtrkTrack | undefined;
+    let analysis: ReturnType<typeof tennisRecipe> | null = null;
+    let report: ReturnType<typeof analyzeTennis> | undefined;
+    if (options.analysisType === "tennis") {
+      failure = "analysisFailed";
+      post({ type: "stage", stage: "postprocess" });
+      const before = performance.now();
+      const pose = postprocessPose(track);
+      processed = pose.processed;
+      t.postprocessMs = performance.now() - before;
+      await checkpoint();
+      post({ type: "stage", stage: "swings" });
+      const analyzeStart = performance.now();
+      analysis = tennisRecipe(pose.track, options, racquetTrack);
+      report = analyzeTennis(pose.track, analysis);
+      t.swingsMs = performance.now() - analyzeStart;
+      await checkpoint();
+    }
+    failure = "saveFailed";
+    post({ type: "stage", stage: "save" });
+    let te = performance.now();
+    const ptrkGz = await writePtrkFile(track);
+    const rawPtrkSha256 = await sha256Hex(ptrkGz);
+    const otrkGz = racquetTrack && await writeOtrkFile(racquetTrack);
+    const processedGz = processed && await writePtrkFile(processed);
+    const reportGz = report && await gzipBytes(new TextEncoder().encode(JSON.stringify(report)));
+    const tennis = processedGz && reportGz && {
+      processedSha256: await sha256Hex(processedGz),
+      reportSha256: await sha256Hex(reportGz),
+    };
     const racquetRecipe = racquetProvider && {
       providerId: racquetProvider.id,
       modelSha256: racquetProvider.modelSha256,
@@ -409,7 +460,10 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
     };
     const recipe = {
       schema: "recipe/1",
-      input: { videoSha256: track.header.video.sha256, rawPtrkSha256 },
+      input: {
+        videoSha256: track.header.video.sha256, rawPtrkSha256,
+        ...(tennis && { processedPtrkSha256: tennis.processedSha256 }),
+      },
       inference: {
         providerId: provider.id,
         modelSha256: provider.modelSha256,
@@ -429,13 +483,13 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
       timeMap: track.header.timeMap,
       target: track.header.target,
       // Only tennis runs add these keys, so skeleton recipes (and their hashes) are unchanged.
-      ...(options.analysisType === "tennis" && {
+      ...(analysis && {
         analysisType: "tennis",
-        athlete: { dominantHand: hand },
+        athlete: analysis.athlete,
         racquet: racquetRecipe ?? null,
       }),
-      postprocess: null,
-      analysis: null,
+      postprocess: analysis ? POSTPROCESS_CONFIG : null,
+      analysis,
     };
     const hash = await recipeHash(recipe);
     t.encodeMs = performance.now() - te;
@@ -443,12 +497,15 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
     te = performance.now();
     const ptrkPath = await writeOpfsFile(analysisId, PTRK_FILE, ptrkGz);
     if (otrkGz) await writeOpfsFile(analysisId, RACQUET_FILE, otrkGz);
+    if (processedGz) await writeOpfsFile(analysisId, PROCESSED_FILE, processedGz);
+    if (reportGz) await writeOpfsFile(analysisId, REPORT_FILE, reportGz);
     t.saveMs = performance.now() - te;
+    await checkpoint();
 
     const sorted = [...inferTimes].sort((a, b) => a - b);
     t.inferP50Ms = percentile(sorted, 50);
     t.inferP95Ms = percentile(sorted, 95);
-    t.totalMs = performance.now() - tStart;
+    t.totalMs = performance.now() - tStart - pausedMs;
 
     let racquetSummary: RacquetSummary | undefined;
     if (racquetProvider && racquetTrack && racquetVariant) {
@@ -493,6 +550,7 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
       opfsPath: ptrkPath,
       timings: { ...t },
       ...(racquetSummary && { racquet: racquetSummary }),
+      ...(tennis && { tennis }),
     };
     const manifest = {
       schema: "manifest/1",
@@ -506,6 +564,7 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
       run: summary,
     };
     await writeOpfsFile(analysisId, MANIFEST_FILE, new TextEncoder().encode(JSON.stringify(manifest, null, 2)));
+    if (cancelled) throw new PipelineError("cancelled", "cancelled");
     // The IndexedDB record is the commit marker (02 §12); recovery can rebuild it from the files above.
     const records = recordsFromTrack({
       id: analysisId,
@@ -527,12 +586,12 @@ async function run(analysisId: string, file: File, options: PipelineOptions) {
       const r = racquetTrack;
       transfer.push(r.timestamps.buffer, r.state.buffer, r.box.buffer, r.score.buffer, r.roi.buffer);
     }
-    post({ type: "done", summary, track, ...(racquetTrack && { racquet: racquetTrack }) }, transfer);
+    post({ type: "done", summary, track, report, ...(racquetTrack && { racquet: racquetTrack }) }, transfer);
   } catch (err) {
     for (const f of queue) f.close();
     await removeAnalysisDir(analysisId).catch(() => undefined);
     const code: ErrorCode =
-      err instanceof PipelineError ? err.code : ((err as { code?: ErrorCode }).code ?? "unknown");
+      err instanceof PipelineError ? err.code : (err instanceof Error && "code" in err && err.code === "modelLoadFailed" ? "modelLoadFailed" : failure);
     post({ type: "error", code, detail: err instanceof Error ? err.message : String(err) });
   } finally {
     if (decoder && decoder.state !== "closed") decoder.close();

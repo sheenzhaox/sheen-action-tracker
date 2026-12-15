@@ -5,8 +5,8 @@
 ## 当前状态
 
 - **阶段**：**P1 本地原型进行中**（2026-10-30 起）。P0 设计 v0.3 + UI/UX v0.2 已定稿；Q1–Q13 全部回应；UI 方案 **C** + shadcn/ui + Tailwind（ADR-014）。
-- **P1 进度**：脚手架 ✅ → iPhone 诊断 ✅ → **sample1 端到端 ✅** → iPhone 实测 4K H.264 ✅（1.64×）→ **iPhone 原始 sample1.MOV（HEVC HDR、竖屏）✅** → 性能测试设置 ✅ → **本地历史 Records ✅** → 待：iPhone 上各设置对比；后处理；单腿蹲测量。
-- **分支 `feature/racquet-detection`**（2026-10-30，未提交、未推送）：**球拍检测 R1 已实现**（ADR-017 Accepted），桌面用 chase_swing 验证通过；待 iPhone 实测与人工标注验证。
+- **P1 进度**：iPhone 视频导入、姿态推理、骨架回放、性能诊断与本地 Records 已跑通。球拍检测 R1 已纳入基线 `167cf17`，仅有桌面初测，待 iPhone 实测与人工标注验证。
+- **当前分支 `feature/tennis-analysis-engine-v1`**（2026-12-15）：[Tennis Analysis Engine v1](designs/09-tennis-analysis-engine-v1.md) 本地实验版，M1–M4 已接入，M0 已有合成回归和匹配统计；M0 真人标注和 M5 独立验证、iPhone Safari 验收待补。未部署。
 - **云资源**：1 个 Worker `action-tracker`，地址 https://action-tracker.sheenzhaox.workers.dev（2026-10-30 部署，用户授权；当前 Version `3d123c78-9489-457d-b04d-dbc6d8865ddf`；无 D1 / R2 / Access）。代码在公开 GitHub 仓库 [sheenzhaox/sheen-action-tracker](https://github.com/sheenzhaox/sheen-action-tracker)（`main`）
 - **UI 原型**：界面只做英文；组件与框架仍为 shadcn/ui + Tailwind（ADR-014），应用 Records / Import 已实现 [SpaceX-inspired 黑白排版方向](designs/08-ui-ux.md)（ADR-016）；手机仍使用三项底部导航，主题仍跟随系统；回放 C 原型继续作为骨架叠加参考。
 - **设计文档**：[designs/README.md](designs/README.md)
@@ -27,15 +27,8 @@
    - 已实测：结果与现有素材逐字节一致。
    - 之前用的 venv 在会话临时目录里，不保证还在。
 5. **运行应用**（仓库根目录）：`corepack pnpm install` → `corepack pnpm dev`（http://localhost:5173）；检查 `corepack pnpm typecheck`、`corepack pnpm test`、`corepack pnpm build`。细节和本机注意事项（PATH 中无 pnpm、TLS 拦截）见 [AGENTS.md](AGENTS.md)"仓库结构与工具"。
-6. **当前下一步（按顺序）**：
-   1. ~~iPhone 上跑诊断面板~~ ✅ 2026-10-30：全部关键能力可用（见日志"iPhone 诊断结果"）；之后在 Safari 上补测一次。
-   2. **sample1 端到端** ✅ 2026-10-30 已实现并部署（见日志）。**待办：用户在 iPhone 上用原始 sample1.MOV（HEVC Main10 HDR 4K）跑一次，贴回 Run report。** 重点看 HEVC 解码是否成功、HDR 画面颜色、推理每帧耗时、总耗时与视频时长之比。
-   3. 正面单腿蹲测量（髋下降、膝 FPPA）作为管线验收，fixtures 用 sample1 的 PTRK + 人工标注。
-   4. 网球素材到位后（3–5 段，要求见 [03 第 5.5 节](designs/03-analysis-packs.md)）实现 `tennis.groundstroke` 检测并把 C 的网球模式换成真实叠加。
-   5. **球拍检测 R1**（分支 `feature/racquet-detection`）：✅ 2026-10-30 已实现（见日志）。待办：
-      1. 用户在 iPhone 上用原始 `chase_swing.mov`（4K HEVC Main10）跑 Tennis · Right · Lite0，贴回 Run report，确认总耗时是否 ≤ 3×。
-      2. 标注 chase_swing 的拍头 / 握把点（挥拍窗口每 4 帧），算检出率与误差；素材增到 3–5 段。
-      3. 拍摄 60 fps 片段：当前只有 30 fps，挥拍中段拍头模糊。
+6. **当前下一步**：按 [09 实施计划](designs/09-tennis-analysis-engine-v1.md) 逐次核对 `chase_swing.mp4` 中所有完整和截断挥拍，补普通 1080p60 正反手片段与独立人工标签；iPhone Safari 测试 `sample1.MOV` 和 30 s 网球原片。`sample1.MOV` 只作管线回归。
+7. **并行验证 R1**：iPhone 用原始 `chase_swing.mov` 跑 Tennis · Right · Lite0，记录 Run report；挥拍窗口每 4 帧标注拍头与握把，计算检出比例和位置误差。
 
 ## 待确认问题
 
@@ -59,8 +52,25 @@
 | Q16 | ~~能否提供网球片段做球拍检测验证？~~ | 球拍检出率与误差能否测量、模型档位选择 | ✅ **2026-10-30：目前一段 `videos/chase_swing.mov`**（4K HEVC Main10 SDR，29.97 fps，20.4 s，后方视角）；仍需更多片段（最好 60 fps）与标注 |
 | Q17 | ~~是否批准 ADR-017？~~ | 本分支是否开始写代码 | ✅ **2026-10-30 批准** |
 | Q18 | ~~R1 只给"球拍中心路径 + 估计拍头点"是否可接受？~~ | R1 / R2 范围 | ✅ **2026-10-30 可接受**；R2 另行确认 |
+| Q19 | 已按计划开始单人正反手分析，新增验收目标仍为建议值 | M5 独立验证 | 精确率与分类准确率 ≥ 90%、可评峰值平均绝对误差 ≤ 50 ms；还没有实测精度 |
+| Q20 | 真实挥拍标签和 iPhone Safari 同机对照待补 | 漏检、误检、速度峰值误差与手机端耗时 | 普通 60 fps、单人、后方/侧方，按场次划分开发集与验证集；原片及帧不外传 |
 
 ## 日志
+
+### 2026-12-15 · Tennis Analysis Engine v1 首个本地实验版
+
+- 已接入骨架门控、分段重采样与滤波、正反手检测、阶段、腕速/节奏/肘角/屈膝等测量以及回放。`tennis.groundstroke` 版本 `0.1.0`。R1 检测可关闭，空挥也算挥拍；不把手腕速度峰值当作触球。未经独立验证的结果标 Experimental，条件不足无数值。详见 [02 §15](designs/02-pose-pipeline.md)、[03 §5.8](designs/03-analysis-packs.md)、[ADR-018](designs/06-decisions.md)。
+- **实测发现**：本地 `chase_swing.mp4` 为 H.264 1280×720、608 帧，和此前 611 帧 MOV 的 1080p 转码不同，不能共用帧号或当成独立验证视频。原 MP4 的 `©enc` 元数据和未列入同步表的首帧 IDR 曾分别阻断解析与解码；已处理并按 movie 时钟计入前置空 edit。未修改原文件。
+- **桌面 Chromium GPU，本地 Vite，Full · 1280 · Right · Two hands · Behind**：原 MP4 20.28 s，人体检出 548/608。R1 Off 总计 39.17 s（1.93×），姿态 P50/P95 66.3/67.1 ms，后处理 25.2 ms，挥拍分析 9.4 ms；Lite0 总计 54.91 s（2.71×），姿态 P50/P95 57.3/68.1 ms，后处理 36.1 ms，挥拍分析 12.8 ms。Lite0 超过桌面 2× 目标，不能外推 iPhone 性能。
+- 两次均输出 **1 个正手候选，播放定位 17.73 s**，不代表实际只有一次挥拍。该窗口有 66.7 ms 的原始观测间隔，超过 40 ms，腕速、节奏和肘角未显示数值；后视不测屈膝。Lite0 整片检出 237 帧，该窗口内覆盖率 45.8%，未显示球拍路径。没有人工真值，无法估计召回率。
+- **合成回归**：60 fps 两次挥拍之间，0.45 倍躯干的短位移曾误报第三次；候选最小横向行程初值改为 0.6，后续须在独立素材确认。压缩读回、修改规则和重新滤波均有回归测试，不能以此替代精度验证。
+- **验证**：`corepack pnpm -r test` 99 项通过（pose-core 40、analysis-core 6、analysis-tennis 18、web 35），`corepack pnpm -r typecheck` 和 `corepack pnpm --filter @action-tracker/web build` 通过。桌面浏览器验证暂停/恢复、取消未新增记录、切换阶段、刷新重开和从完整文件恢复丢失的索引。375、812 横屏、768、1024 px 检查无横向溢出。尚未验证 iPhone Safari、系统挂起后 GPU 恢复或新模型。
+
+### 2026-12-15 · Tennis Analysis Engine v1 实施计划
+
+- 在 `feature/tennis-analysis-engine-v1` 创建 [09 实施计划](designs/09-tennis-analysis-engine-v1.md)。只制定计划，未改业务代码、模型或部署。
+- 基线核对：`tennis.groundstroke` 目前返回空事件与指标，Worker 尚未运行姿态后处理或分析包；`fixtures/` 暂无真实网球回归样例。现有 R1 检出比例不是挥拍识别准确率。
+- 首个可验证结果：关闭球拍检测，仍可从骨架识别正手/反手并定位回放。先验证原始观测与时间可信度，再增加阶段、指标、球拍覆盖率和本地报告。真实素材与 iPhone Safari 验收独立于单元测试。
 
 ### 2026-10-30 · 球拍检测 R1 实现（ADR-017 Accepted）
 

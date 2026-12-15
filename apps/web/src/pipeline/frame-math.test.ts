@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   hdrFromColr,
   inferenceScale,
+  leadingDelayUs,
   nextDetectTimestamp,
   orientationFromMatrix,
   percentile,
+  startsWithIdr,
   timeModel,
   uprightTransform,
 } from "./frame-math";
@@ -58,6 +60,19 @@ describe("time model", () => {
     expect(timeModel(240, [edit(0)]).trusted).toBe(false);
     expect(timeModel(60, [edit(0, 0)]).trusted).toBe(false);
     expect(timeModel(60, [edit(0), edit(5000)]).trusted).toBe(false);
+  });
+
+  it("places the first frame after a leading empty edit on the movie timescale", () => {
+    expect(leadingDelayUs([{ ...edit(-1), segment_duration: 3854 }, edit(0)], 90000)).toBeCloseTo(42822.22);
+    expect(leadingDelayUs([edit(10), edit(-1)], 90000)).toBe(0);
+  });
+});
+
+describe("AVC sample absent from the sync table", () => {
+  it("recognizes IDR after metadata, not a delta slice or a truncated unit", () => {
+    expect(startsWithIdr(Uint8Array.of(0, 0, 0, 2, 6, 0, 0, 0, 0, 2, 0x65, 0), 4)).toBe(true);
+    expect(startsWithIdr(Uint8Array.of(0, 1, 0x41, 0, 1, 0x65), 2)).toBe(false);
+    expect(startsWithIdr(Uint8Array.of(0, 0, 0, 8, 0x65), 4)).toBe(false);
   });
 });
 

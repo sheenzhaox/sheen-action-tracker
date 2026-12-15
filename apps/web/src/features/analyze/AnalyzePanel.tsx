@@ -10,7 +10,7 @@ import { SkeletonPlayer } from "./SkeletonPlayer";
 import { DEFAULT_OPTIONS, usePipeline } from "./usePipeline";
 
 export function AnalyzePanel() {
-  const { state, start, cancel, reset } = usePipeline();
+  const { state, start, cancel, reset, paused, setPaused } = usePipeline();
   const input = useRef<HTMLInputElement>(null);
   const [options, setOptions] = useState<PipelineOptions>(DEFAULT_OPTIONS);
   const running = state.status === "running";
@@ -56,11 +56,11 @@ export function AnalyzePanel() {
             />
             {state.status === "running" ? (
               <div className="analyze-progress" aria-live="polite">
-                <p className="font-medium">{t(`stage.${state.stage}` as MessageKey)}</p>
+                <p className="font-medium">{paused ? t("stage.paused") : t(`stage.${state.stage}`)}</p>
                 <progress
                   className="mt-2 h-2 w-full overflow-hidden rounded-full accent-[var(--primary)]"
                   max={Math.max(1, state.total)}
-                  value={state.stage === "analyze" || state.stage === "save" ? state.done : undefined}
+                  value={state.stage === "analyze" ? state.done : undefined}
                 />
                 {state.total > 0 && (
                   <p className="mt-1 text-sm tabular-nums text-muted-foreground">
@@ -68,9 +68,12 @@ export function AnalyzePanel() {
                   </p>
                 )}
                 <p className="mt-1 text-sm text-muted-foreground">{t("analyze.keepOpen")}</p>
-                <Button variant="secondary" className="mt-3" onClick={cancel}>
-                  {t("analyze.cancel")}
-                </Button>
+                <div className="mt-4 flex w-fit flex-wrap gap-2 rounded-md bg-card p-2">
+                  <Button variant="secondary" onClick={() => setPaused(!paused)}>
+                    {paused ? t("analyze.resume") : t("analyze.pause")}
+                  </Button>
+                  <Button variant="secondary" onClick={cancel}>{t("analyze.cancel")}</Button>
+                </div>
               </div>
             ) : (
               <Button className="analyze-choose" onClick={state.status === "idle" ? pick : () => (reset(), pick())}>
@@ -110,6 +113,35 @@ export function AnalyzePanel() {
                     onChange={(dominantHand) => setOptions((o) => ({ ...o, dominantHand }))}
                     disabled={running}
                   />
+                </div>
+                <div className="analyze-setting">
+                  <span className="analyze-setting-label">{t("settings.backhand")}</span>
+                  <Segmented
+                    label={t("settings.backhand")}
+                    options={[
+                      { value: "two_handed", label: t("settings.twoHanded") },
+                      { value: "one_handed", label: t("settings.oneHanded") },
+                      { value: "unknown", label: t("settings.hand.unknown") },
+                    ]}
+                    value={options.backhandType ?? "unknown"}
+                    onChange={(backhandType) => setOptions((o) => ({ ...o, backhandType }))}
+                    disabled={running}
+                  />
+                </div>
+                <div className="analyze-setting">
+                  <span className="analyze-setting-label">{t("settings.view")}</span>
+                  <Segmented
+                    label={t("settings.view")}
+                    options={[
+                      { value: "back", label: t("settings.back") },
+                      { value: "side-left", label: t("settings.side-left") },
+                      { value: "side-right", label: t("settings.side-right") },
+                    ]}
+                    value={options.view ?? "back"}
+                    onChange={(view) => setOptions((o) => ({ ...o, view }))}
+                    disabled={running}
+                  />
+                  <p className="analyze-hint">{t("settings.tennisHint")}</p>
                 </div>
                 <div className="analyze-setting">
                   <span className="analyze-setting-label">{t("settings.racquet")}</span>
@@ -169,7 +201,7 @@ export function AnalyzePanel() {
 
       {state.status === "done" && (
         <>
-          <SkeletonPlayer file={state.file} track={state.track} racquet={state.racquet ?? null} />
+          <SkeletonPlayer file={state.file} track={state.track} racquet={state.racquet ?? null} report={state.report} />
           <RunReport summary={state.summary} comparison={state.comparison} />
         </>
       )}
